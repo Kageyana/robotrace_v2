@@ -41,7 +41,6 @@ Gitのネットワーク制限とOAuth workflow権限不足は異なる原因と
 | firmware | [2026-08-11-pwm-saturation-correlation-misinterpretation.md](失敗事例/2026-08-11-pwm-saturation-correlation-misinterpretation.md) | A |
 | firmware | [2026-08-11-revert-confirmation-overtested.md](失敗事例/2026-08-11-revert-confirmation-overtested.md) | T |
 | firmware | [2026-08-11-scope-creep-naming-normalization.md](失敗事例/2026-08-11-scope-creep-naming-normalization.md) | C |
-| firmware | [2026-08-11-skill-validator-missing-pyyaml.md](失敗事例/2026-08-11-skill-validator-missing-pyyaml.md) | K |
 | firmware | [2026-08-11-unnecessary-emergency-stop-debug-api.md](失敗事例/2026-08-11-unnecessary-emergency-stop-debug-api.md) | T |
 | firmware | [2026-08-11-windows-rg-glob-not-expanded.md](失敗事例/2026-08-11-windows-rg-glob-not-expanded.md) | C |
 | firmware | [2026-08-16-autostart-11966-11970-emcstop3.md](失敗事例/2026-08-16-autostart-11966-11970-emcstop3.md) | T |
@@ -55,7 +54,6 @@ Gitのネットワーク制限とOAuth workflow権限不足は異なる原因と
 | firmware | [2026-08-16-theoretical-lap-test-missing-math-import.md](失敗事例/2026-08-16-theoretical-lap-test-missing-math-import.md) | F |
 | firmware | [2026-08-19-git-index-lock-permission-denied.md](失敗事例/2026-08-19-git-index-lock-permission-denied.md) | C |
 | firmware | [2026-08-22-main-flash-old-gitcommit.md](失敗事例/2026-08-22-main-flash-old-gitcommit.md) | F |
-| firmware | [2026-08-22-shell-helper-setup-refresh-error.md](失敗事例/2026-08-22-shell-helper-setup-refresh-error.md) | C |
 | firmware | [2026-08-23-exec-helper-setup-refresh-error.md](失敗事例/2026-08-23-exec-helper-setup-refresh-error.md) | C |
 | firmware | [2026-08-23-multiline-regex-deleted-course-functions.md](失敗事例/2026-08-23-multiline-regex-deleted-course-functions.md) | C |
 | firmware | [2026-08-23-path-replay-autostart5-encoder-stop.md](失敗事例/2026-08-23-path-replay-autostart5-encoder-stop.md) | T |
@@ -187,3 +185,5 @@ Gitのネットワーク制限とOAuth workflow権限不足は異なる原因と
 
 - [管理worktreeのGit読取権限](失敗事例/2026-10-15-managed-worktree-git-read-permission.md)
 - [選択反映時のSkill競合](失敗事例/2026-10-15-selective-skill-integration-context.md)
+
+2026-11-04整理: 8/11のPyYAML不足は9/29の同障害記録へ、8/22のhelper起動障害は8/23の記録へ発生事実を統合した。表は統合先のみを残す。上記の件数・反映結果は10/15時点の監査履歴であり、現在の未解決件数ではない。

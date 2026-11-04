@@ -1,183 +1,56 @@
 ---
 name: robotrace-sd-settings
-description: robotrace_v2のSDカード内設定ファイルを読む、書く、修復する、保存形式を変更するときに使う。targetSpeeds.txt、PID設定、lsval.txt、lognum.txt、analysis.txt、boostログの形式を扱う。
+description: robotrace_v2のSD設定ファイルの読書き・修復・形式変更、ログ番号管理、bin保存とPC取込・復旧を確認するときに使う。
 ---
 
-# Robotrace SD Settings
+# SD設定・保存・復旧
 
-## 2026-10-25：現行ログとSLIPフラグ集計
+## 実行前
 
-有効性・無効理由（電流有効性を含む）と記録間隔内統計16列はbin/CSVから削除済み。経路診断6列追加後の現行は通常profile=1・56列/154 B、詳細profile=0・62列/163 B。50列/135 B・56列/144 BはV2整理だけの時点のサイズ。`slipV2Flags`はbit0=縦、bit1=採用横、bit2=Yaw不整合。SLIP計画は版3・`slipPlannerPolicy=flag_sample_fraction`で、optimalIndex別の縦/横ON記録数/全記録数を使用する。時間率ではなく、最小ON時間3msの追加選別は廃止した。検出器版4・3/5ms継続判定と内部計算は維持する。
+[共通事前確認](../../../doc/skill-execution-preflight.md)と[SD接続・I/O・復旧の注意点](references/failure-prevention.md)を読む。実カードの操作前にドライブを確定し、対象をバックアップする。有効なSD設定はコード既定値より優先する。
 
-未観測区間は増速しない。有効性が未記録のため、無効時のフラグ0と正常OFF、記録間に終了した短いONは区別できない。更新後は新しい一次とDISTANCEを取得する。機体は旧スキーマを拒否し、PC自己記述変換・全CRC検証は維持する。現行の確認はリポジトリルートから必要権限で`python validation/log_storage/run.py --converter C:/tool/AutoCopyCsvFromSd/RlogToCsv.exe`。以下の旧列数・区間時間率の記述は履歴とし、現行は[正式採用とSLIP走行](../../../doc/slip-v2-active.md)と`log_schema.h`を優先する。
+設定はSDの`./setting/`配下。基本はヘッダなしASCII数値。欠落・不正内容の修復とopen/read/closeのI/Oエラーを区別する。一般の数値設定は有効項目を保持し、不正/不足を既定値で補うが、auto_runとlsvalには下記の例外がある。実装に異なる挙動があれば差を明示する。
 
-経路診断6列は末尾の`pathErrorY_mm`（F32・mm）、`pathErrorHeading_cdeg`（S16・0.01deg）、`pathState`（U8）、`pathYawFF_dps/pathYawLateralFB_dps/pathYawHeadingFB_dps`（各F32・deg/s）。1ms更新の最新値を距離間隔で保存し、PATH/SHORTCUT以外は0。方位偏差は最近傍接線−機体方位、操舵3成分は合計の±1800deg/s制限前。操舵式は維持する。経路更新版18は1msの自己位置積分→経路更新→PIDで実行し、SDの位置/方位補正係数は5ms基準の1/5を毎回適用する。退避100ms・復帰200ms・混合率切替100msは維持する。詳細は[自己記述ログ](../../../doc/self-describing-log.md)。
+## 設定形式
 
-## 実行前の再発防止
+| ファイル | 保存形式・意味 | 実装 |
+| --- | --- | --- |
+| `line.txt`、`yawRate.txt` | P/I/Dの3整数、`%03d,%03d,%03d`、改行なし | `PIDcontrol.c`の`read/writePIDparameters` |
+| `speed.txt`、`lineomega.txt` | BASE P/I/D→CURVE P/I/Dの6整数、各3桁、0～255 | `read/writeControlGainProfiles` |
+| `speed_ff.txt` | BASE→CURVEの2整数、各3桁、0～255、Crr×1000 | 同上 |
+| `targetSpeeds.txt` | 19項目、各`%04d,`、実値×100、末尾カンマあり、改行なし | `control.c`、`speedParameters.h` |
+| `shortcut.txt` | 7整数、下記の順、改行なし | `pathFollower.c`の`read/writeShortcutSettings` |
+| `imu_temp.txt` | 符号付き整数、deg/s/°C×1000000、-100000～100000、改行なし | `SDcard.c`・`IMU.c` |
+| `lsval.txt` | max[0～9]→min[0～9]の20整数、各`%04u,`、改行なし | `lineSensor.c`の`read/writeLinesenval` |
+| `auto_run.txt` | 2～5走目の`runNumber,mode`を1行ずつ | `autoRun.c`・`SDcard.c` |
+| `analysis.txt` | 解析済みログ番号、5桁ゼロ埋め | `courseAnalysis.c`の`save/getLogNumber` |
+| `lognum.txt` | 次の保存番号、5桁ゼロ埋め | `SDcard.c`の`read/writeSavedLogNumber` |
 
-auto_run.txtはSHORTCUT_CURVE（14文字）を2～5走目の全スロットで受理する。既定のDISTANCE/SLIP/PATH/SHORTCUTと19項目のtargetSpeeds.txt、7項目のshortcut.txtは維持する。新方式も一次参照と既存のSLIP依存・欠落修復・I/O時上書き禁止を適用する。確認はvalidation/shortcut_curve/entries.py、仕様は[SHORTCUT_CURVE](../../../doc/shortcut-curve.md)。
+### PID・速度FF
 
-最初のコマンドの前に [共通事前確認](../../../doc/skill-execution-preflight.md) を読み、パス・workdir・権限・実行環境を確定する。SD設定・保存・復旧・CSV形式を扱うときは [分野別の再発防止](references/failure-prevention.md) も読む。関連する失敗記録は最新追記まで確認し、既知の失敗条件を初回操作から回避する。
+BASE/CURVEの方式対応は[モード別ゲイン](../../../doc/mode-control-gains.md)を参照する。正常な旧3項目PID/1項目FFは既存値を両組へ継承して拡張する。有効な他項目を保持し、I/Oエラーでは自動上書きしない。UIのGrpは編集組を選び、値変更で両組を即時保存する。実走の直線用一時ゲインを保存設定へ書かない。`yaw.txt/dist.txt`は使用しない。
 
+旧3項目の`readPIDparameters()`はopen/read失敗でも修復書込みを試み、close結果も検査していない。グループ設定のI/O保護と同じ挙動ではない。パーサー改修時はこの差を明示し、I/Oエラーを内容破損へ一律変換しない。
 
-ログ形式変更のPC変換器検証では、`C:/tool/AutoCopyCsvFromSd/RlogToCsv.exe`もGCC生成ホストexeとして最初の起動からrequire_escalatedを使用する。今回の解析フォルダ内の合成bin/出力CSVに限定し、Python subprocessのstdout=PIPE/stderr=STDOUT等で出力を取得、終了コード0・出力実在を確認してから全CRC/列/数値を照合する。PowerShellのStandardOutputEncodingエラーだけで原因を決めず、直接取得した起動エラーを確認する。詳細は[PC変換器起動の追記](../../../doc/失敗事例/2026-10-11-bmi088-forward-y-sign.md)。
+### 速度・経路
 
-## 2026-10-21：V2正式採用後の現行仕様
+`targetSpeeds.txt`の正本は`SPEED_PARAM_FIELDS`。順序は`search,stop,bstStraight,bst1500,bst1300,bst1000,bst800,bst700,bst600,bst500,bst400,bst300,bst200,bst100,acceleF,acceleD,shortCut,decelLeadMm,pathReplay`。速度はm/s、加速度はm/s²、decelLeadはmm。旧18項目は有効値を保持しpathReplay既定値を補う。許容範囲・UI刻みはヘッダで確認する。
 
-ユーザー指示によりV1互換・SHADOW切替を削除した。縦はFast単独10/8m/s²・3/5ms、横はLatCandidate版5の6.7/4.5m/s²・3/5ms・LPF0.8を使用する（初回ON6.5、2026-10-24の既存変更でON6.7）。保存検出器版4、`slipDetectorMode=ACTIVE_V2`、`slipLatPolicy=matched_candidate_v5`。通常66列/170B、詳細72列/179B（重複整理前の正式採用ログ13571～13577は70列/181B）。旧slipFlag/slipFlagLatと旧詳細診断9列は存在しない。slipV2Flagsの横bitとslipV2Lat/PeakLat/OnLatMsも採用横と同じ意味へ変更した。以下のSHADOW・旧サイズ・旧制御維持の記述は導入時の履歴として扱い、現行は[正式採用とSLIP走行](../../../doc/slip-v2-active.md)を優先する。
+`shortcut.txt`の順序は`maxLevel,lookaheadBaseMm,lookaheadPerMpsMm,Klateral_x100,Kheading_x100,lineAlpha_x1000,lineThetaGain_x1e9`。書式は`%u,%03u,%03u,%04u,%04u,%03u,%04u`。既定値は`pathFollower.h`を参照し、旧6項目には方位補正ゲインを補う。保存倍率とUI表示の実値を混同しない。
 
-横ログは`slipV2Lat/Flags横bit/PeakLat/OnLatMs`へ統一し、`slipV2LatCandidate*`列を廃止した。横独自の有効性は`slipV2LatValid/Reason/ValidMs/IntervalReason`へ改名し、横ON率は`slipV2OnLatMs / slipV2LatValidMs`を使う。横の理由256・再充填で共通有効性と異なるため共通ValidMsへ代用しない。SLIP読込も新列名だけを使い、更新後は新しい一次とDISTANCEを取得する。判定式・閾値・検出器版4・計画版2は維持し、列定義CRCで保存形式を識別する。
+### 自動走行・校正・番号
 
-SLIPは同じ一次参照・正常ゴールのDISTANCEログから軸別の有効ms/ON msを集計する。不正・飽和・未観測を滑りなしへ置換しない。毎回一次計画から再生成し、DISTANCE→SLIPのオートスタート接続を確認する。未検証の滑り距離推定は制御へ入れない。最初の新形式実機ログと10本以上の実走行再現性は別に確認する。
+- auto_runはDISTANCE/SLIP/PATH/SHORTCUT/PATH_CURVE/SHORTCUT_CURVEを受理する。既定順はAGENTS.md参照。重複方式は可、重複run・不足行・不正値・依存違反は全体を既定値へ修復する。SLIP直前はDISTANCEに限り、2走目SLIPは不可。I/Oエラーでは上書きせず、読込/修復失敗は自動開始禁止。起動時読込なのでSD編集後は再起動する。
+- lsval欠落時は走行前校正が必要。不正校正は走行禁止。RAM上の校正有効性はSD保存成否から独立させ、SDなしでも有効な校正後の手動走行を許可する。
+- imu_tempの欠落/不正は0へ作成・修復する。温度取得異常時は当該走行の補正停止。
+- lognum欠落/不正/0以下はSD内最大番号+1、なければ1。採番は同番号のcsv/bin/tmp/partを予約対象として衝突を避ける。
 
-## Overview
+## 保存・取込と検証
 
-Use this skill when editing or reviewing SD-card setting file behavior. Treat `AGENTS.md` as the source for high-level precedence and safety policy.
+機体は番号付きtmpに記録し、`endLog()`でCRCを含め確定してbinへrenameする。機体のCSV変換は使用しない。機体解析は`logSource.h`の型付きbin API、PC取込は[PC側変換](../../../doc/pc-binary-log-import.md)を参照する。列数と診断の意味はログ解析Skillに集約する。
 
-## General Policy
+`boost_%05d.csv`は`WRITE_BOOSTSPEED_LOG`有効時だけの速度計画出力（`index,boost_speed`、速度`%.3f`）で、走行ログとは分ける。
 
-- `./setting/*.txt` on the robot-side SD card is the source for real-machine settings.
-- SD values take precedence over code defaults.
-- Running without an SD card is allowed, but display a warning.
-- If an SD card is inserted and a setting file is missing, create the target file with code defaults.
-- Files are usually headerless ASCII numeric text, comma-separated or a single numeric value.
-- Fixed-width files have read code that assumes the field shape; change readers and writers together.
+設定変更は対象の再読込・バイト数・改行・他設定SHAを確認する。パーサー変更は正常・旧形式・欠落・部分破損・範囲外・余分項目とI/O故障を区別して確認し、Debug/Releaseをビルドする。初回実機保存・再起動・再読込は別途確認する。
 
-## Setting File Formats
-
-### IMU temperature compensation
-
-File: `imu_temp.txt`
-
-- Implementation: `SDcard.c` and `IMU.c`.
-- Format: one signed integer without a newline, representing the BMI088 gyro Z temperature coefficient `[deg/s/°C]` multiplied by 1,000,000.
-- Accepted range: `-100000..100000`. Missing or invalid content is repaired to `0`; zero disables compensation.
-
-### PID Gains
-
-Files: `line.txt`, `lineomega.txt`, `speed.txt`, `yawRate.txt`
-
-- `line.txt` and `yawRate.txt` retain `kp,ki,kd`, written as `%03d,%03d,%03d` by `writePIDparameters()` and read by `readPIDparameters()`.
-- `speed.txt` and `lineomega.txt` contain six integers: BASE P/I/D, then CURVE P/I/D. `readControlGainProfiles()` / `writeControlGainProfiles()` read and write both groups in the existing files.
-- BASE is primary/PATH/SHORTCUT; CURVE is DISTANCE/SLIP/PATH_CURVE/SHORTCUT_CURVE. SLIP uses the internal DISTANCE mode.
-- Values are zero-padded to three digits, comma-separated, no newline, range 0..255 in the existing implementation scale.
-- Valid legacy three-field files are migrated by copying the existing values into both groups. Missing or invalid fields use code defaults; other valid fields remain. Open/read/close I/O errors do not trigger automatic overwrite.
-- The PID UI has a Grp selector. Value edits immediately save both groups to SD; SD/ERR/RAM distinguishes saved/error/no-card state. Run start selects the mode's group and synchronizes average and left/right speed PIDs atomically. Transient straight-line gains must never be written over stored profiles.
-- `yaw.txt` and `dist.txt` belonged to removed unused PIDs; do not read or write them.
-- Details and host checks: [mode gain profiles](../../../doc/mode-control-gains.md), `validation/mode_control_gains/run.py`.
-
-### Speed Feedforward
-
-File: `speed_ff.txt`
-
-- `readControlGainProfiles()` / `writeControlGainProfiles()` use two comma-separated integers: BASE FF, then CURVE FF.
-- Write each value with `%03d`, no newline. Range 0..255, Crr multiplied by 1000.
-- A valid legacy single value is copied to both groups and saved in the expanded format.
-- Group changes invalidate cached average/left/right FF so unchanged speed targets still recalculate it.
-
-### Speed and Acceleration Parameters
-
-File: `targetSpeeds.txt`
-
-- Implementation: `control.c`, `writeTgtspeeds()`, `readTgtspeeds()`. Structure, default order, UI ranges and storage order share `Core/Inc/speedParameters.h` / `SPEED_PARAM_FIELDS`; preserve the 19-field format when editing this list.
-- `SPEED_PARAM_FIELDS` has a final metadata-output flag (0/1). The existing 15 speed metadata keys are emitted from this list in order; keep their names, formatting and selection unchanged. SD storage still uses all 19 fields. The `bst500` default uses `PARAM_BOOST_500` (1.5 m/s), restored by user instruction. Valid existing SD values remain authoritative.
-- Format: 19 fixed-width comma-separated fields.
-- Write format: each item `%04d,`
-- Read format: each item `%04hd,`
-- No newline.
-- Stored values are rounded real values multiplied by 100, then divided by 100 on read.
-- Order: `search`, `stop`, `bstStraight`, `bst1500`, `bst1300`, `bst1000`, `bst800`, `bst700`, `bst600`, `bst500`, `bst400`, `bst300`, `bst200`, `bst100`, `acceleF`, `acceleD`, `shortCut`, `decelLeadMm`, `pathReplay`.
-- `search`, `stop`, `bst*`, `shortCut` are speeds `[m/s]`.
-- `acceleF`, `acceleD` are accelerations `[m/s^2]`.
-- `decelLeadMm` is distance `[mm]`.
-- `pathReplay` is the Level 0 PATH REPLAY speed `[m/s]`.
-- An 18-field legacy file retains its valid values and is repaired by appending the default `pathReplay` value.
-
-### Path Replay and Shortcut
-
-File: `shortcut.txt`
-
-- Implementation: `pathFollower.c`, `writeShortcutSettings()`, `readShortcutSettings()`
-- Format: `maxLevel,lookaheadBaseMm,lookaheadPerMpsMm,Klateral_x100,Kheading_x100,lineAlpha_x1000,lineThetaGain_x1e9`
-- Write format: `%u,%03u,%03u,%04u,%04u,%03u,%04u`
-- No newline.
-- `maxLevel` is `0..1`; default settings are `1,080,040,3000,0600,010,000`.
-- A valid six-field legacy file retains its values and is repaired by appending default `lineThetaGain_x1e9`.
-- The sensor ordering and relative positions are matched to the KiCad board footprints. The existing central sensor forward offset is 95 mm; it was not independently remeasured against the STEP axle origin in this change.
-- Partial reads apply valid fields; invalid or missing fields use defaults and the file is repaired.
-
-### Auto-start run modes
-
-File: `auto_run.txt`
-
-- Implementation: `autoRun.c`, `SDcard.c`, and `control.c`.
-- Format: one row for each run number 2 through 5, `runNumber,mode`; modes are `DISTANCE`, `SLIP`, `PATH`, `SHORTCUT`, and `PATH_CURVE`. `PATH_CURVE` replays the same virtual line as PATH using the shared DISTANCE curvature-speed table; it does not use the `pathReplay` or `shortCut` speed cap. Its mode number is `BOOST_PATH_CURVE=5`.
-- Default: `2,DISTANCE`, `3,SLIP`, `4,PATH`, `5,SHORTCUT`, one row per line.
-- Duplicate modes are allowed. `SLIP` is valid only when the immediately preceding run is configured as `DISTANCE`.
-- Missing, malformed, incomplete, duplicate-run, or dependency-invalid configuration is replaced as a whole with the default order. If repair cannot be saved, auto-start is blocked.
-- Only a missing-file result or invalid content triggers repair. Other SD open/read/close errors block auto-start without writing the file; the display distinguishes an SD read error from a repair failure.
-- Read during startup; reboot after editing the SD card file.
-- Run 1 is always the primary run. `DISTANCE`, `PATH`, `SHORTCUT`, and `PATH_CURVE` use its log. `SLIP` uses the primary log for its distance plan and the immediately preceding successful `DISTANCE` log for slip data.
-
-### Line Sensor Calibration
-
-File: `lsval.txt`
-
-- Implementation: `lineSensor.c`, `writeLinesenval()`, `readLinesenval()`
-- Format: `NUM_SENSORS` max values followed by `NUM_SENSORS` min values.
-- Current `NUM_SENSORS` is 10, so there are 20 fields.
-- Write format: each item `%04d,`
-- Read format: each item `%hu,`
-- No newline.
-- Order: `lSensorMax[0]` to `lSensorMax[9]`, then `lSensorMin[0]` to `lSensorMin[9]`.
-- If corrupt, running is prohibited by policy.
-
-### Current binary logs and analysis
-
-- Runs write numbered `.tmp` files; `endLog()` seals records, schema and metadata with CRC and renames to `.bin`. The on-device CSV conversion API and its legacy tests were removed on 2026-10-24.
-- `logSource.h` exposes current-bin-only `logSourceOpen(file, number, purpose)`, `logSourceInfo`, `logSourceMetadata`, `logSourceNext` and close/error/EOF. Metadata is immutable while open; data rows are typed `LogSourceRow`. No generated CSV headers, column maps or CSV fallback are used.
-- The robot's selection list contains only bin files. Number allocation still reserves numeric `.csv`, `.bin`, `.tmp` and `.part` names. Keep tmp and all unimported originals. Boot validates headers/schema/length; opening an analysis source verifies every data and metadata CRC.
-- The PC converter continues to decode self-describing RLOG v2 and import old CSV files. Current normal/debug profiles are 66 columns/170 B and 72 columns/179 B. Stored fields, encoding, CRC and derivedVersion are unchanged by API cleanup.
-- Run `python validation/log_storage/run.py` from the repository root for both profiles, failure injection, current V2, auto-run configuration, source eligibility and all five plans, including PATH_CURVE. Add `--converter C:/tool/AutoCopyCsvFromSd/RlogToCsv.exe` to compare PC output values. Use permitted unrestricted execution for GCC and generated exe.
-- Do not run removed `run_slip_log_compat_tests.ps1`, CSV-conversion performance runners or tests requiring pre-change snapshots. Check actual stop/save/reboot and the first real log separately.
-
-### Analysis and Log Numbers
-
-File: `analysis.txt`
-
-- Implementation: `courseAnalysis.c`, `saveLogNumber()`, `getLogNumber()`
-- Format: 5-digit zero-padded log number.
-- Write format: `%05d`
-- Read format: `%5hd`
-- Stores the analyzed log number.
-
-File: `lognum.txt`
-
-- Implementation: `SDcard.c`, `writeSavedLogNumber()`, `readSavedLogNumber()`
-- Format: 5-digit zero-padded log number.
-- Write format: `%05d`
-- Read format: `%d`
-- Used for next saved log number.
-- If missing, unreadable, or `<= 0`, start from SD max log number + 1, or 1.
-
-### Boost Speed Log
-
-File: `boost_%05d.csv`
-
-- Implementation: `courseAnalysis.c`
-- Written when `WRITE_BOOSTSPEED_LOG` is enabled.
-- Header: `index,boost_speed`
-- Row format: `index,boost_speed`, with `boost_speed` as `%.3f`.
-- Slip-analysis SD read errors are reported through ITM and do not write diagnostic rows to the SD card.
-
-## Corruption Handling
-
-- If a setting file is partially readable, apply only readable values.
-- Use code defaults for out-of-range values.
-- Repair corrupted files by overwriting with defaults or valid values.
-- Prohibit running if `lsval.txt` is corrupt.
-- Parser changes must preserve partial reflection, out-of-range defaulting, repair behavior, and `lsval.txt` run prohibition.
-
-## PC CSV output validation
-
-The robot no longer implements `logBuildColumns()`/`setLogStr()` or CSV formatting. Validate current column names, separators, row counts and values through the deployed PC converter using the real saved bins exported by `validation/log_storage/run.py`. Keep unknown-schema and CRC rejection. Historical truncated headers remain historical originals; do not reintroduce the old firmware parser to read them.
+保存形式変更は実writer/reader、全CRC、通常/詳細×方式、既存列・設定メタデータ・計画の保持を検証する。実在する入口は`validation/log_storage/run.py`等から選び、古いfixtureのサイズやCLIを流用しない。PC検証では配置済み変換器を確認してから`--converter <実体>`を使う。独立復号の成功を実PC変換器の確認済みとしない。
