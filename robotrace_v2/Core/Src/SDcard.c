@@ -3,6 +3,7 @@
 //====================================//
 #include "SDcard.h"
 #include "logStorageInternal.h"
+#include "logSource.h"
 #include "autoRun.h"
 #include "logBinary.h"
 #include "courseAnalysis.h"
@@ -850,102 +851,13 @@ static void logBuildMetadata(void)
 {
 	columnTitle[0] = 0; // バッファを安全に初期化
 
-
 	updateBatteryVoltage(); // ログヘッダへ停止時点の電圧を残す
 	updateImuTempEndTemperature(); // ログ終了時の温度を取得
 
+	// 走行概要・参照ログ
 	setLogHeaderStr("binaryLogNumber", logFileNumber);
-	setLogHeaderStr("binaryDataCrc", (int32_t)savedDataCrc);
-	setLogHeaderStr("binarySchema", (int32_t)logStorageSchemaCrcFor(runLogSchema));
-	setLogHeaderStr("logDerivedVersion", LOG_BINARY_DERIVED_VERSION);
-	setLogHeaderStr("lineGainPolicyVersion", LINE_GAIN_POLICY_VERSION);
-	setLogHeaderStrS("logXYDistance", "raw_wheel_average");
-	if (isPathRunMode(runLogMode)) setLogHeaderStr("pathXYVersion", 2);
-	// 1行目: 走行条件と校正値
-	setLogHeaderStrS("fwVersion", FW_VERSION);
-	setLogHeaderStrS("gitCommit", GIT_COMMIT);
-	setLogHeaderStrS("buildDate", BUILD_DATE);
-	setLogHeaderStrS("buildTime", BUILD_TIME);
-	setLogHeaderStrS("branch", GIT_BRANCH);
-	// 正式採用したV2の方式・閾値と、SLIP計画のフラグ集計方式を保存する。
-	setLogHeaderStr("slipDetectorVersion", SLIP_V2_VERSION);
-    setLogHeaderStrS("slipLongPolicy", SLIP_V2_LONG_POLICY);
-	setLogHeaderStrS("slipDetectorMode", "ACTIVE_V2");
-	setLogHeaderStrS("slipLatPolicy", SLIP_V2_LAT_POLICY);
-	setLogHeaderStr("slipPlannerVersion", 3);
-	setLogHeaderStrS("slipPlannerPolicy", "flag_sample_fraction");
-	setLogHeaderStr("slipLatCandidateVersion", SLIP_LAT_CANDIDATE_VERSION);
-	setLogHeaderStrFPrecision("slipLatCandidateOn_mps2", SLIP_LAT_CANDIDATE_ON, 9U);
-	setLogHeaderStrFPrecision("slipLatCandidateOff_mps2", SLIP_LAT_CANDIDATE_OFF, 9U);
-	setLogHeaderStrS("slipLatCandidateFormula", "lpf_neutral_minus_windowed_tangent_X");
-	setLogHeaderStrFPrecision("slipLatCandidateLpf", SLIP_LAT_CANDIDATE_LPF_COEF, 6U);
-	setLogHeaderStrS("slipLatCandidateLpfInit", "first_valid_neutral_reset_on_invalid");
-	setLogHeaderStrS("slipLatCandidateAxes", "Xright_Yforward_CWpositive_unverified");
-	setLogHeaderStrFPrecision("slipLatOffsetX_m", IMU_OFFSET_X_M, 8U);
-	setLogHeaderStrFPrecision("slipLatOffsetY_m", IMU_OFFSET_Y_M, 8U);
-	setLogHeaderStrFPrecision("slipLatAlphaLpf", IMU_ALPHA_LPF_COEF, 6U);
-	setLogHeaderStrS("slipLatAlphaUnit", "rad/s2");
-	setLogHeaderStrS("slipLatTangentUnit", "m/s2");
-	setLogHeaderStr("slipFastMs", SLIP_V2_FAST_MS);
-	setLogHeaderStr("slipSlowMs", SLIP_V2_SLOW_MS);
-	setLogHeaderStr("slipFilterMs", SLIP_V2_FILTER_MS);
-	setLogHeaderStr("slipAccelDelayMs", SLIP_V2_ACCEL_DELAY_MS);
-	setLogHeaderStr("slipGyroDelayMs", SLIP_V2_GYRO_DELAY_MS);
-	setLogHeaderStr("slipYawEncDelayMs", SLIP_V2_ENCODER_YAW_DELAY_MS);
-	setLogHeaderStr("slipOnMs", SLIP_V2_ON_MS);
-	setLogHeaderStr("slipOffMs", SLIP_V2_OFF_MS);
-	setLogHeaderStrFPrecision("slipLongOn_mps2", SLIP_V2_LONG_ON, 9U);
-	setLogHeaderStrFPrecision("slipLongOff_mps2", SLIP_V2_LONG_OFF, 9U);
-	setLogHeaderStrFPrecision("slipLatOn_mps2", SLIP_LAT_CANDIDATE_ON, 9U);
-	setLogHeaderStrFPrecision("slipLatOff_mps2", SLIP_LAT_CANDIDATE_OFF, 9U);
-	setLogHeaderStrFPrecision("slipYawOn_dps", SLIP_V2_YAW_ON_DPS, 9U);
-	setLogHeaderStrFPrecision("slipYawOff_dps", SLIP_V2_YAW_OFF_DPS, 9U);
-	setLogHeaderStrFPrecision("slipYawWidth_m", SLIP_V2_YAW_WIDTH_M, 9U);
-	setLogHeaderStrFPrecision("slipYawOffset_mps", SLIP_V2_YAW_OFFSET_MPS, 9U);
-	setLogHeaderStrFPrecision("slipYawScaleDiff", SLIP_V2_YAW_SCALE_DIFF, 9U);
-	setLogHeaderStrS("slipYawCalibration", "13074-13083_empirical");
-	setLogHeaderStrFPrecision("gyroScaleCoeff", COEFF_DPD, 6U);
-	setLogHeaderStr("imuTempCalibrationValid", imuTempCalibrationValid ? 1 : 0);
-	setLogHeaderStrFPrecision("imuTempCalibrationStart_C", imuTempCalibrationStart_C, 3U);
-	setLogHeaderStrFPrecision("imuTempCalibration_C", imuTempCalibration_C, 3U);
-	setLogHeaderStrFPrecision("imuTempCalibrationEnd_C", imuTempCalibrationEnd_C, 3U);
-	setLogHeaderStr("imuTempCalibrationSamples", imuTempCalibrationSamples);
-	setLogHeaderStr("imuTempCalibrationReadErrors", imuTempCalibrationReadErrors);
-	setLogHeaderStrFPrecision("imuGyroOffsetZ_dps", angleOffset[2], 3U);
-	setLogHeaderStr("imuTempCompEnabled", imuTempCorrectionEnabled ? 1 : 0);
-	setLogHeaderStrFPrecision("imuTempCoeff_dpsPerC", imuTempCoeff_dpsPerC, 6U);
-	setLogHeaderStrFPrecision("imuTempEnd_C", imuTempEnd_C, 3U);
-	setLogHeaderStr("encoderPulsePerMeter", PULSE_METER);
-	setLogHeaderStr("logDistanceTargetMm", (int32_t)LOG_DISTANCE_MM);
-	setLogHeaderStr("pathSourceFormatVersion", PATH_SOURCE_FORMAT_VERSION);
-	setLogHeaderStr("closureValid", primaryRouteValidation.closureValid ? 1 : 0);
-	setLogHeaderStr("closureReason", primaryRouteValidation.reason);
-	setLogHeaderStr("goalMarkerOnsetValid", primaryRouteValidation.goalMarkerOnsetValid ? 1 : 0);
-	setLogHeaderStr("goalMarkerOnset_p", primaryRouteValidation.goalMarkerOnset_p);
-	setLogHeaderStrFPrecision("goalMarkerX_mm", primaryRouteValidation.goalMarkerX_mm, 2U);
-	setLogHeaderStr("logExpectedRows", cntSend);
-	setLogHeaderStr("imuCalibrationValid", runImuCalibrationValid ? 1 : 0);
-	setLogHeaderStr("imuCalibrationSamples", runImuCalibrationSamples);
-	setLogHeaderStr("imuCalibrationReadErrors", runImuCalibrationReadErrors);
-	setLogHeaderStr("lineSensorCalibrationValid", runLineSensorCalibrationValid ? 1 : 0);
-	setLogHeaderStr("lineAcquisitionPolicyVersion", LINE_SENSOR_ACQUISITION_POLICY_VERSION);
-	setLogHeaderStr("lineControlIrqPriority", CONTROL_IRQ_PREEMPT_PRIORITY);
-	for (uint8_t i = 0U; i < NUM_SENSORS; i++)
-	{
-		char name[24];
-		snprintf(name, sizeof(name), "lSensorMax%u", (unsigned)i);
-		setLogHeaderStr(name, runLineSensorMax[i]);
-		snprintf(name, sizeof(name), "lSensorMin%u", (unsigned)i);
-		setLogHeaderStr(name, runLineSensorMin[i]);
-	}
-	setLogHeaderStr("distanceScaleVerified", primaryRouteValidation.distanceScaleVerified ? 1 : 0);
-	setLogHeaderStr("distanceScalePulsePerMeter", PULSE_METER);
-	setLogHeaderStr("distanceScaleError_p", primaryRouteValidation.distanceScaleError_p);
-	// 制御パラメータ
-	setLogHeaderStrF("batteryVoltage_V", batteryVoltage_V);
-	setLogHeaderStrF("optimalTrace", runLogMode);
+	setLogHeaderStrS("optimalTrace", logRunModeName(runLogMode, runSlipSourceLogNumber > 0));
 	setLogHeaderStrF("autoStart", autoStart);
-	setLogHeaderStrF("emcStop", emcStop);
 	if (autoRunState.currentPlanValid && autoStart > 0U)
 	{
 		setLogHeaderStr("autoRunNumber", autoRunState.currentRunNumber);
@@ -960,42 +872,30 @@ static void logBuildMetadata(void)
 		setLogHeaderStr("primaryLogNumber", runPrimaryLogNumber);
 		setLogHeaderStr("slipSourceLogNumber", runSlipSourceLogNumber);
 	}
-	// ゴール誤検出調査用。行ログが終了直前で途切れても累積値を確認できる。
-	setLogHeaderStr("sgMarkerAtLogEnd", (int32_t)SGmarker);
-	setLogHeaderStr("encRightMarkerAtLogEnd_p", encRightMarker);
-	setLogHeaderStr("routeControllerVersion", PATH_ROUTE_CONTROLLER_VERSION);
-	setLogHeaderStr("pathObservationPolicyVersion", 1);
-	setLogHeaderStr("pathWhiteMapVersion", PATH_WHITE_MAP_VERSION);
-	setLogHeaderStr("pathFusionEstimator", PATH_FUSION_ESTIMATOR_VERSION);
-	setLogHeaderStr("pathProgressPolicyVersion", PATH_PROGRESS_POLICY_VERSION);
-	const PathProgressDiagnostics *progressDiagnostics = pathProgressDiagnostics();
-	bool progressPathRun = isPathRunMode(optimalTrace);
-	setLogHeaderStrFPrecision("pathProgressApplied_mm", progressPathRun ? progressDiagnostics->applied_mm : 0.0f, 3U);
-	setLogHeaderStr("pathProgressAccepted", progressPathRun ? progressDiagnostics->accepted : 0U);
-	setLogHeaderStr("pathProgressReasonAtEnd", progressPathRun ? progressDiagnostics->reason : PATH_PROGRESS_DISABLED);
-	setLogHeaderStr("pathYawFeedForwardVersion", PATH_CURVE_YAW_FF_VERSION);
-	setLogHeaderStrFPrecision("pathYawPreviewTime_ms", PATH_CURVE_YAW_PREVIEW_TIME_MS, 2U);
-	setLogHeaderStrS("pathYawSpeedSource", "encoder_1ms");
-	setLogHeaderStr("pathUnmatchedAccelHoldVersion", PATH_UNMATCHED_ACCEL_HOLD_VERSION);
-	setLogHeaderStrFPrecision("pathGyroBiasAtEnd_dps",
-		isPathRunMode(optimalTrace) ? pathFollowerGyroBiasDps() : 0.0f, 6U);
-	setLogHeaderStr("pathObservationNoLineStopMs", PATH_OBSERVATION_STOP_MS);
-	setLogHeaderStr("pathObservationNoMatchStopMs", PATH_OBSERVATION_MATCH_STOP_MS);
-	setLogHeaderStr("pathConfidenceAtEnd", isPathRunMode(optimalTrace) ? pathLogConfidencePermille : 0);
-	setLogHeaderStr("pathObservationAgeAtEnd_ms", isPathRunMode(optimalTrace) ? pathLogObservationAgeMs : 0);
-	setLogHeaderStrFPrecision("pathLoopPeriod_mm",
-		isPathRunMode(optimalTrace) ? pathRunLoopPeriodMm() : 0.0f, 3U);
 	setLogHeaderStr("routeSourceLog", pathRouteSourceLog());
 	setLogHeaderStr("shortcutLevel", pathRouteShortcutLevel());
-	setLogHeaderStr("shortcutSettings.maxLevel", runShortcutSettings.maxLevel);
-	setLogHeaderStr("shortcutSettings.lookaheadBaseMm", runShortcutSettings.lookaheadBaseMm);
-	setLogHeaderStr("shortcutSettings.lookaheadPerMpsMm", runShortcutSettings.lookaheadPerMpsMm);
-	setLogHeaderStr("shortcutSettings.kLateral_x100", runShortcutSettings.kLateral_x100);
-	setLogHeaderStr("shortcutSettings.kHeading_x100", runShortcutSettings.kHeading_x100);
-	setLogHeaderStr("shortcutSettings.lineAlpha_x1000", runShortcutSettings.lineAlpha_x1000);
-	setLogHeaderStr("shortcutSettings.lineThetaGain_x1e9", runShortcutSettings.lineThetaGain_x1e9);
+	setLogHeaderStrF("emcStop", emcStop);
+	setLogHeaderStr("sgMarkerAtLogEnd", (int32_t)SGmarker);
+	setLogHeaderStr("encRightMarkerAtLogEnd_p", encRightMarker);
+	setLogHeaderStr("logExpectedRows", cntSend);
+	setLogHeaderStrF("batteryVoltage_V", batteryVoltage_V);
 
-    // 共通定義の出力対象だけを保存順で出力し、既存15項目の名前と書式を維持する。
+	// ファームウェア識別
+	setLogHeaderStrS("fwVersion", FW_VERSION);
+	setLogHeaderStrS("gitCommit", GIT_COMMIT);
+	setLogHeaderStrS("branch", GIT_BRANCH);
+	setLogHeaderStrS("buildDate", BUILD_DATE);
+	setLogHeaderStrS("buildTime", BUILD_TIME);
+
+	// 記録形式・整合性
+	setLogHeaderStr("binaryDataCrc", (int32_t)savedDataCrc);
+	setLogHeaderStr("binarySchema", (int32_t)logStorageSchemaCrcFor(runLogSchema));
+	setLogHeaderStr("logDerivedVersion", LOG_BINARY_DERIVED_VERSION);
+	setLogHeaderStrS("logXYDistance", "raw_wheel_average");
+	if (isPathRunMode(runLogMode)) setLogHeaderStr("pathXYVersion", 2);
+	setLogHeaderStr("logDistanceTargetMm", (int32_t)LOG_DISTANCE_MM);
+
+	// 速度・加減速設定
 #define SPEED_PARAM_LOG_0(member)
 #define SPEED_PARAM_LOG_1(member) setLogHeaderStrF("tgtParam." #member, tgtParam.member);
 #define SPEED_PARAM_LOG(member, initial, label, step, minimum, maximum, unit, metadata) \
@@ -1005,6 +905,8 @@ static void logBuildMetadata(void)
 #undef SPEED_PARAM_LOG_1
 #undef SPEED_PARAM_LOG_0
 
+	// PID・速度フィードフォワード
+	setLogHeaderStr("lineGainPolicyVersion", LINE_GAIN_POLICY_VERSION);
 	setLogHeaderStrF("lineTraceCtrl.kp", lineTraceCtrl.kp);
 	setLogHeaderStrF("lineTraceCtrl.ki", lineTraceCtrl.ki);
 	setLogHeaderStrF("lineTraceCtrl.kd", lineTraceCtrl.kd);
@@ -1018,7 +920,120 @@ static void logBuildMetadata(void)
 	setLogHeaderStrF("yawRateCtrl.kp", yawRateCtrl.kp);
 	setLogHeaderStrF("yawRateCtrl.ki", yawRateCtrl.ki);
 	setLogHeaderStrF("yawRateCtrl.kd", yawRateCtrl.kd);
-    strncat((char *)columnTitle, "\n", sizeof(columnTitle) - strlen((char *)columnTitle) - 1); // バッファサイズを指定して安全に改行を追加
+
+	// 経路追従・ショートカット設定
+	setLogHeaderStr("shortcutSettings.maxLevel", runShortcutSettings.maxLevel);
+	setLogHeaderStr("shortcutSettings.lookaheadBaseMm", runShortcutSettings.lookaheadBaseMm);
+	setLogHeaderStr("shortcutSettings.lookaheadPerMpsMm", runShortcutSettings.lookaheadPerMpsMm);
+	setLogHeaderStr("shortcutSettings.kLateral_x100", runShortcutSettings.kLateral_x100);
+	setLogHeaderStr("shortcutSettings.kHeading_x100", runShortcutSettings.kHeading_x100);
+	setLogHeaderStr("shortcutSettings.lineAlpha_x1000", runShortcutSettings.lineAlpha_x1000);
+	setLogHeaderStr("shortcutSettings.lineThetaGain_x1e9", runShortcutSettings.lineThetaGain_x1e9);
+	setLogHeaderStr("routeControllerVersion", PATH_ROUTE_CONTROLLER_VERSION);
+	setLogHeaderStr("pathObservationPolicyVersion", 1);
+	setLogHeaderStr("pathWhiteMapVersion", PATH_WHITE_MAP_VERSION);
+	setLogHeaderStr("pathFusionEstimator", PATH_FUSION_ESTIMATOR_VERSION);
+	setLogHeaderStr("pathProgressPolicyVersion", PATH_PROGRESS_POLICY_VERSION);
+	setLogHeaderStr("pathYawFeedForwardVersion", PATH_CURVE_YAW_FF_VERSION);
+	setLogHeaderStrFPrecision("pathYawPreviewTime_ms", PATH_CURVE_YAW_PREVIEW_TIME_MS, 2U);
+	setLogHeaderStrS("pathYawSpeedSource", "encoder_1ms");
+	setLogHeaderStr("pathUnmatchedAccelHoldVersion", PATH_UNMATCHED_ACCEL_HOLD_VERSION);
+	setLogHeaderStr("pathObservationNoLineStopMs", PATH_OBSERVATION_STOP_MS);
+	setLogHeaderStr("pathObservationNoMatchStopMs", PATH_OBSERVATION_MATCH_STOP_MS);
+
+	// 経路追従の終了状態・累積診断
+	const PathProgressDiagnostics *progressDiagnostics = pathProgressDiagnostics();
+	bool progressPathRun = isPathRunMode(optimalTrace);
+	setLogHeaderStrFPrecision("pathLoopPeriod_mm",
+		isPathRunMode(optimalTrace) ? pathRunLoopPeriodMm() : 0.0f, 3U);
+	setLogHeaderStr("pathConfidenceAtEnd", isPathRunMode(optimalTrace) ? pathLogConfidencePermille : 0);
+	setLogHeaderStr("pathObservationAgeAtEnd_ms", isPathRunMode(optimalTrace) ? pathLogObservationAgeMs : 0);
+	setLogHeaderStrFPrecision("pathGyroBiasAtEnd_dps",
+		isPathRunMode(optimalTrace) ? pathFollowerGyroBiasDps() : 0.0f, 6U);
+	setLogHeaderStrFPrecision("pathProgressApplied_mm", progressPathRun ? progressDiagnostics->applied_mm : 0.0f, 3U);
+	setLogHeaderStr("pathProgressAccepted", progressPathRun ? progressDiagnostics->accepted : 0U);
+	setLogHeaderStr("pathProgressReasonAtEnd", progressPathRun ? progressDiagnostics->reason : PATH_PROGRESS_DISABLED);
+
+	// スリップ検出・速度計画
+	setLogHeaderStr("slipDetectorVersion", SLIP_V2_VERSION);
+	setLogHeaderStrS("slipDetectorMode", "ACTIVE_V2");
+	setLogHeaderStr("slipPlannerVersion", 3);
+	setLogHeaderStrS("slipPlannerPolicy", "flag_sample_fraction");
+	setLogHeaderStr("slipFastMs", SLIP_V2_FAST_MS);
+	setLogHeaderStr("slipSlowMs", SLIP_V2_SLOW_MS);
+	setLogHeaderStr("slipFilterMs", SLIP_V2_FILTER_MS);
+	setLogHeaderStr("slipAccelDelayMs", SLIP_V2_ACCEL_DELAY_MS);
+	setLogHeaderStr("slipGyroDelayMs", SLIP_V2_GYRO_DELAY_MS);
+	setLogHeaderStr("slipYawEncDelayMs", SLIP_V2_ENCODER_YAW_DELAY_MS);
+	setLogHeaderStr("slipOnMs", SLIP_V2_ON_MS);
+	setLogHeaderStr("slipOffMs", SLIP_V2_OFF_MS);
+	setLogHeaderStrS("slipLongPolicy", SLIP_V2_LONG_POLICY);
+	setLogHeaderStrFPrecision("slipLongOn_mps2", SLIP_V2_LONG_ON, 9U);
+	setLogHeaderStrFPrecision("slipLongOff_mps2", SLIP_V2_LONG_OFF, 9U);
+	setLogHeaderStrS("slipLatPolicy", SLIP_V2_LAT_POLICY);
+	setLogHeaderStrFPrecision("slipLatOn_mps2", SLIP_LAT_CANDIDATE_ON, 9U);
+	setLogHeaderStrFPrecision("slipLatOff_mps2", SLIP_LAT_CANDIDATE_OFF, 9U);
+	setLogHeaderStr("slipLatCandidateVersion", SLIP_LAT_CANDIDATE_VERSION);
+	setLogHeaderStrFPrecision("slipLatCandidateOn_mps2", SLIP_LAT_CANDIDATE_ON, 9U);
+	setLogHeaderStrFPrecision("slipLatCandidateOff_mps2", SLIP_LAT_CANDIDATE_OFF, 9U);
+	setLogHeaderStrS("slipLatCandidateFormula", "lpf_neutral_minus_windowed_tangent_X");
+	setLogHeaderStrFPrecision("slipLatCandidateLpf", SLIP_LAT_CANDIDATE_LPF_COEF, 6U);
+	setLogHeaderStrS("slipLatCandidateLpfInit", "first_valid_neutral_reset_on_invalid");
+	setLogHeaderStrS("slipLatCandidateAxes", "Xright_Yforward_CWpositive_unverified");
+	setLogHeaderStrFPrecision("slipLatOffsetX_m", IMU_OFFSET_X_M, 8U);
+	setLogHeaderStrFPrecision("slipLatOffsetY_m", IMU_OFFSET_Y_M, 8U);
+	setLogHeaderStrFPrecision("slipLatAlphaLpf", IMU_ALPHA_LPF_COEF, 6U);
+	setLogHeaderStrS("slipLatAlphaUnit", "rad/s2");
+	setLogHeaderStrS("slipLatTangentUnit", "m/s2");
+	setLogHeaderStrFPrecision("slipYawOn_dps", SLIP_V2_YAW_ON_DPS, 9U);
+	setLogHeaderStrFPrecision("slipYawOff_dps", SLIP_V2_YAW_OFF_DPS, 9U);
+	setLogHeaderStrFPrecision("slipYawWidth_m", SLIP_V2_YAW_WIDTH_M, 9U);
+	setLogHeaderStrFPrecision("slipYawOffset_mps", SLIP_V2_YAW_OFFSET_MPS, 9U);
+	setLogHeaderStrFPrecision("slipYawScaleDiff", SLIP_V2_YAW_SCALE_DIFF, 9U);
+	setLogHeaderStrS("slipYawCalibration", "13074-13083_empirical");
+
+	// IMU校正・温度補正
+	setLogHeaderStrFPrecision("gyroScaleCoeff", COEFF_DPD, 6U);
+	setLogHeaderStr("imuCalibrationValid", runImuCalibrationValid ? 1 : 0);
+	setLogHeaderStr("imuCalibrationSamples", runImuCalibrationSamples);
+	setLogHeaderStr("imuCalibrationReadErrors", runImuCalibrationReadErrors);
+	setLogHeaderStrFPrecision("imuGyroOffsetZ_dps", angleOffset[2], 3U);
+	setLogHeaderStr("imuTempCalibrationValid", imuTempCalibrationValid ? 1 : 0);
+	setLogHeaderStr("imuTempCalibrationSamples", imuTempCalibrationSamples);
+	setLogHeaderStr("imuTempCalibrationReadErrors", imuTempCalibrationReadErrors);
+	setLogHeaderStrFPrecision("imuTempCalibrationStart_C", imuTempCalibrationStart_C, 3U);
+	setLogHeaderStrFPrecision("imuTempCalibration_C", imuTempCalibration_C, 3U);
+	setLogHeaderStrFPrecision("imuTempCalibrationEnd_C", imuTempCalibrationEnd_C, 3U);
+	setLogHeaderStr("imuTempCompEnabled", imuTempCorrectionEnabled ? 1 : 0);
+	setLogHeaderStrFPrecision("imuTempCoeff_dpsPerC", imuTempCoeff_dpsPerC, 6U);
+	setLogHeaderStrFPrecision("imuTempEnd_C", imuTempEnd_C, 3U);
+
+	// ラインセンサー取得・校正
+	setLogHeaderStr("lineAcquisitionPolicyVersion", LINE_SENSOR_ACQUISITION_POLICY_VERSION);
+	setLogHeaderStr("lineControlIrqPriority", CONTROL_IRQ_PREEMPT_PRIORITY);
+	setLogHeaderStr("lineSensorCalibrationValid", runLineSensorCalibrationValid ? 1 : 0);
+	for (uint8_t i = 0U; i < NUM_SENSORS; i++)
+	{
+		char name[24];
+		snprintf(name, sizeof(name), "lSensorMax%u", (unsigned)i);
+		setLogHeaderStr(name, runLineSensorMax[i]);
+		snprintf(name, sizeof(name), "lSensorMin%u", (unsigned)i);
+		setLogHeaderStr(name, runLineSensorMin[i]);
+	}
+
+	// 距離換算・一次経路の受入検証
+	setLogHeaderStr("encoderPulsePerMeter", PULSE_METER);
+	setLogHeaderStr("distanceScalePulsePerMeter", PULSE_METER);
+	setLogHeaderStr("distanceScaleVerified", primaryRouteValidation.distanceScaleVerified ? 1 : 0);
+	setLogHeaderStr("distanceScaleError_p", primaryRouteValidation.distanceScaleError_p);
+	setLogHeaderStr("pathSourceFormatVersion", PATH_SOURCE_FORMAT_VERSION);
+	setLogHeaderStr("closureValid", primaryRouteValidation.closureValid ? 1 : 0);
+	setLogHeaderStr("closureReason", primaryRouteValidation.reason);
+	setLogHeaderStr("goalMarkerOnsetValid", primaryRouteValidation.goalMarkerOnsetValid ? 1 : 0);
+	setLogHeaderStr("goalMarkerOnset_p", primaryRouteValidation.goalMarkerOnset_p);
+	setLogHeaderStrFPrecision("goalMarkerX_mm", primaryRouteValidation.goalMarkerX_mm, 2U);
+
+	strncat((char *)columnTitle, "\n", sizeof(columnTitle) - strlen((char *)columnTitle) - 1);
 }
 /////////////////////////////////////////////////////////////////////
 // モジュール名 initLog

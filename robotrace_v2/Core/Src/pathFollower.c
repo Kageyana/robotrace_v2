@@ -416,7 +416,7 @@ static bool pathReadSourceMetadata(FIL *file, RouteSourceInfo *source)
     if (!logMetadataReadInt(metadata, "pathSourceFormatVersion", &version) ||
         !logMetadataReadInt(metadata, "closureValid", &closure) ||
         !logMetadataReadInt(metadata, "closureReason", &reason) ||
-        !logMetadataReadInt(metadata, "optimalTrace", &mode) ||
+        !logMetadataReadMode(metadata, &mode) ||
         !logMetadataReadInt(metadata, "emcStop", &stop) ||
         !logMetadataReadInt(metadata, "encoderPulsePerMeter", &scale) ||
         !logMetadataReadInt(metadata, "imuCalibrationValid", &calibrated) ||

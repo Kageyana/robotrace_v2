@@ -78,3 +78,11 @@ O0/O2・Wall/Wextra/WerrorでDWT周回/負荷ガード、ADC4スロット周期�
 模擬ハンドルをアドレス取得可能な変数へ修正。旧入口・旧ハーネス・完成O0演算exe/出力/ソースSHAを保存し、完成O0演算は再実行せずモーター試験から再開した。O0/O2で実演算6144件と停止ガード3456件、全int16の左右/吸引指令262144件、合成1458件、非有限を含む電圧12件を確認。計測OFFでは通常出力が有効、ARMのOFF構成ではmotor/main/timer命令列が旧試験版と一致した。
 
 再発防止はモック生成前に実マクロの使用式（&handle、handle.Init、handle.Instance等）を調べ、必要なlvalueと構造体/ポインタの参照形を満たすことを確認すること。コマンドはrepo root workdir・絶対Pythonでanalysis/script/validate_path_stopped_bench_host.py、既知のGNU DLL制限に必要な権限を初回から選ぶ。status: resolved（PC模擬ハンドルと再開）。新しい停止演算像の実機時間・実走効果はopen。
+
+## 2026-11-04：メタデータ比較で旧fixtureの型とCMSIS読込順を継承
+
+- 事実：並べ替え前後の比較器で旧log_storage fixtureのグローバル定義を再利用し、現行uint16_tのtargetSpeedをuint8_tで定義してコンパイル停止。またCMSISより先に割込みモックを定義して宣言と衝突した。読込順修正後も__get_IPSRのARM命令がホストで組立不能となり、さらにSDcard.c全体の未使用関数の外部依存がMinGWリンクに残った。製品のARMビルドは変更前後とも成功している。
+- 原因：既存fixtureを現行ヘッダと同一契約と仮定し、関数セクション除去で無関係な依存も消えると仮定した。既存の型・推移include・未使用依存確認の手順を新しい入口に十分適用していなかった。
+- 対処：SDcard.hをモック定義より先に読み、速度型を現行ヘッダへ合わせた。最終比較器はSDcard.c全体のリンクをやめ、実logBuildMetadataと4つの整形関数・必要な状態宣言を一意抽出し、実logMetadataReadIntとautoRun.cを使う。式をテストに複製していない。
+- 再発防止：旧fixtureからグローバル定義を再利用する前に現行externの型を確認し、CMSIS読込後にモックを置く。メタデータ生成だけの試験では必要な定義を先に限定し、gc-sectionsを依存解消手段としない。書込み・ホスト検証Skillの参照へ反映する。
+- 確認：validation/log_metadata_order/run.pyで7方式×128条件×通常/詳細×O0/O2の計3584ケースの全キー・値文字列・長さが並替前後で一致。28合成binの全CRC・配置済みPC変換器によるCSV列/データ一致も確認。status: resolved（比較ハーネス）。実SDへの初回保存・取込は未確認。

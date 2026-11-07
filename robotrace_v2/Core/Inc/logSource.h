@@ -48,4 +48,8 @@ int logSourceEof(FIL *file);
 bool logSourceValidateSlipRow(const LogSourceRow *row);
 // メタデータから重複のない整数相当値を範囲検証して取得する。
 bool logMetadataReadInt(const char *line, const char *key, int32_t *value);
+// 保存方式名を取得する。DISTANCEのうちSLIP参照ありだけをSLIPとする。
+const char *logRunModeName(uint8_t mode, bool slip);
+// optimalTraceの方式名文字列を現行内部番号へ変換する。SLIPは2。数値表記は拒否する。
+bool logMetadataReadMode(const char *line, int32_t *mode);
 #endif

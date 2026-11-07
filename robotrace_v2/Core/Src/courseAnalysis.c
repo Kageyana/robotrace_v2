@@ -839,7 +839,7 @@ static int16_t readLogDistanceSlipImpl(int16_t baseLogNumber, int16_t slipLogNum
 	if (header == NULL) { ret = -2; goto cleanup; }
     // 正常終了した同じ一次参照のDISTANCEログだけを解析元とする。
     int32_t sourceMode, sourcePrimary, sourceSlip, sourceStop, sourceGoal;
-    if (!logMetadataReadInt(header, "optimalTrace", &sourceMode) || sourceMode != BOOST_DISTANCE ||
+    if (!logMetadataReadMode(header, &sourceMode) || sourceMode != BOOST_DISTANCE ||
         !logMetadataReadInt(header, "primaryLogNumber", &sourcePrimary) || sourcePrimary != baseLogNumber ||
         !logMetadataReadInt(header, "slipSourceLogNumber", &sourceSlip) || sourceSlip != 0 ||
         !logMetadataReadInt(header, "emcStop", &sourceStop) || sourceStop != 0 ||

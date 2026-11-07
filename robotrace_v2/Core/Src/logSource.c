@@ -480,7 +480,7 @@ FRESULT logSourceOpen(FIL *file, int logNumber, LogSourcePurpose purpose)
     if (columnTitle[header.metadataBytes - 1U] != '\n' ||
         memchr(columnTitle, '\0', header.metadataBytes) != NULL ||
         ~logBinaryCrcUpdate(UINT32_MAX, (const uint8_t *)columnTitle, header.metadataBytes) != header.metadataCrc ||
-        schema == NULL || !logMetadataReadInt(columnTitle, "optimalTrace", &mode) ||
+        schema == NULL || !logMetadataReadMode(columnTitle, &mode) ||
         mode < 0 || mode > UINT8_MAX ||
         (mode != BOOST_NONE && mode != BOOST_DISTANCE && !isPathRunMode((uint8_t)mode)) ||
         schema->lineTrace == isPathRunMode((uint8_t)mode) ||
@@ -670,4 +670,66 @@ bool logMetadataReadInt(const char *line, const char *key, int32_t *value)
     }
     if (found) *value = parsed;
     return found;
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 logRunModeName
+// 処理概要     保存時の内部方式とSLIP参照有無から走行方式名を取得する
+// 引数         mode: 内部方式番号[単位なし], slip: SLIP参照ありならtrue
+// 戻り値       方式名。廃止・未定義番号はINVALID
+/////////////////////////////////////////////////////////////////////
+const char *logRunModeName(uint8_t mode, bool slip)
+{
+    switch (mode)
+    {
+    case BOOST_NONE: return autoRunModeName(AUTO_RUN_MODE_PRIMARY);
+    case BOOST_DISTANCE: return autoRunModeName(slip ? AUTO_RUN_MODE_SLIP : AUTO_RUN_MODE_DISTANCE);
+    case BOOST_SHORTCUT: return autoRunModeName(AUTO_RUN_MODE_SHORTCUT);
+    case BOOST_PATH_REPLAY: return autoRunModeName(AUTO_RUN_MODE_PATH);
+    case BOOST_PATH_CURVE: return autoRunModeName(AUTO_RUN_MODE_PATH_CURVE);
+    case BOOST_SHORTCUT_CURVE: return autoRunModeName(AUTO_RUN_MODE_SHORTCUT_CURVE);
+    default: return "INVALID";
+    }
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 logMetadataReadMode
+// 処理概要     重複のないoptimalTraceを方式名の文字列から読み取る
+// 引数         line: メタデータ文字列, mode: 内部方式番号の格納先[単位なし]
+// 戻り値       true: 現行方式を取得。false: 欠落・重複・不正（格納先を維持）
+/////////////////////////////////////////////////////////////////////
+bool logMetadataReadMode(const char *line, int32_t *mode)
+{
+    if (line == NULL || mode == NULL) return false;
+    const char key[] = "optimalTrace=";
+    const char *value = NULL;
+    for (const char *field = line; field != NULL && *field != '\0'; )
+    {
+        if (strncmp(field, key, sizeof(key) - 1U) == 0)
+        {
+            if (value != NULL) return false;
+            value = field + sizeof(key) - 1U;
+        }
+        const char *next = strchr(field, ',');
+        field = next != NULL ? next + 1 : NULL;
+    }
+    if (value == NULL) return false;
+    const size_t length = strcspn(value, ",\r\n");
+    for (uint8_t candidate = BOOST_NONE; candidate <= BOOST_SHORTCUT_CURVE; candidate++)
+    {
+        if (!isSupportedRunMode(candidate)) continue;
+        const char *name = logRunModeName(candidate, false);
+        if (strlen(name) == length && strncmp(value, name, length) == 0)
+        {
+            *mode = candidate;
+            return true;
+        }
+    }
+    const char *slipName = logRunModeName(BOOST_DISTANCE, true);
+    if (strlen(slipName) == length && strncmp(value, slipName, length) == 0)
+    {
+        *mode = BOOST_DISTANCE;
+        return true;
+    }
+    return false;
 }
