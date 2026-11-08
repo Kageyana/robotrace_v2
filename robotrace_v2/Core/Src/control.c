@@ -45,6 +45,9 @@ static bool lineCurveGainHold = false;
 uint16_t analogValLSon[NUM_SENSORS+1]; // ADC結果格納配列
 uint16_t analogValLSoff[NUM_SENSORS+1]; // ADC結果格納配列s
 uint16_t analogVal2[4];			  // ADC結果格納配列
+static volatile uint32_t adc2FrameSequence; // DMA完了後、4入力の値を反映してから進める
+static bool adc2StandbyActive;
+static bool adc2StandbyUnavailable;
 
 // 速度パラメータ関連
 speedParam tgtParam = {
@@ -62,6 +65,75 @@ static const char *getRunStartBlockReason(void);
 static bool isRunStartAllowed(void);
 static void showRunStartBlocked(const char *reason);
 static bool blockRunStartIfNeeded(void);
+/////////////////////////////////////////////////////////////////////
+// モジュール名 restartADC2
+// 処理概要     ADC2の取得方式を切り替え、待機時は1組、連続取得時は電流平均窓分のDMA完了を待つ
+// 引数         standby: trueなら1msに1組、falseなら連続取得
+// 戻り値       true: 新しい値を反映済み、false: 再開失敗または時間切れ
+/////////////////////////////////////////////////////////////////////
+static bool restartADC2(bool standby)
+{
+	// DMAの準備中に外部トリガが入らないよう、TIM3の更新出力を先に外す。
+	MODIFY_REG(htim3.Instance->CR2, TIM_CR2_MMS, TIM_TRGO_RESET);
+	setLineSensorTimerStandby(standby);
+	if (HAL_ADC_Stop_DMA(&hadc2) != HAL_OK) return false;
+
+	hadc2.Init.ContinuousConvMode = standby ? DISABLE : ENABLE;
+	hadc2.Init.ExternalTrigConv = standby ? ADC_EXTERNALTRIGCONV_T3_TRGO : ADC_SOFTWARE_START;
+	hadc2.Init.ExternalTrigConvEdge = standby ? ADC_EXTERNALTRIGCONVEDGE_RISING : ADC_EXTERNALTRIGCONVEDGE_NONE;
+	// 共通ADCクロックやADC1の設定を保ち、停止中のADC2だけを書き換える。
+	MODIFY_REG(hadc2.Instance->CR2, ADC_CR2_CONT | ADC_CR2_EXTSEL | ADC_CR2_EXTEN,
+		standby ? ADC_EXTERNALTRIGCONV_T3_TRGO | ADC_EXTERNALTRIGCONVEDGE_RISING : ADC_CR2_CONT);
+	const uint32_t firstFrame = adc2FrameSequence;
+	if (HAL_ADC_Start_DMA(&hadc2, (uint32_t *)analogVal2, 4U) != HAL_OK) return false;
+	if (standby)
+	{
+		// 全4入力が揃う時だけ通知する。連続取得への復帰時はHALが半転送割り込みも戻す。
+		__HAL_DMA_DISABLE_IT(hadc2.DMA_Handle, DMA_IT_HT);
+		MODIFY_REG(htim3.Instance->CR2, TIM_CR2_MMS, TIM_TRGO_UPDATE);
+	}
+
+	const uint32_t startTick = HAL_GetTick();
+	const uint32_t frameCount = standby ? 1U : MOTOR_AD_WINDOW;
+	while (adc2FrameSequence - firstFrame < frameCount)
+	{
+		if (HAL_GetTick() - startTick >= ADC2_MODE_TIMEOUT_MS) return false;
+		if (standby) __WFI();
+	}
+	return true;
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 setADC2Standby
+// 処理概要     ADC2を切り替え、待機方式に異常があれば連続取得へ戻す
+// 引数         standby: trueなら1ms周期の取得、falseなら連続取得
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+void setADC2Standby(bool standby)
+{
+	if (adc2StandbyActive == standby || (standby && adc2StandbyUnavailable)) return;
+	if (restartADC2(standby))
+	{
+		adc2StandbyActive = standby;
+		return;
+	}
+	if (!standby || !restartADC2(false)) Error_Handler();
+	adc2StandbyUnavailable = true;
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 setSetupIMUActive
+// 処理概要     セットアップ中のIMU要求に応じて休止・復帰し、切替異常を開始禁止に反映する
+// 引数         active: trueで取得開始、falseで休止
+// 戻り値       true: 正常、false: 初期化または切替失敗
+/////////////////////////////////////////////////////////////////////
+bool setSetupIMUActive(bool active)
+{
+	if (!initIMU || (BMI088val.Initialized != 0U) == active) return initIMU;
+	initIMU = BMI088setActive(active);
+	if (!active) clearIMUval(); // 休止をまたいで積分値や前回のジャイロ値を引き継がない。
+	return initIMU;
+}
 /////////////////////////////////////////////////////////////////////
 // モジュール名 updateDisplayDmaAndWait
 // 処理概要     初期化表示をDMA更新し、完了しない場合はタイムアウトで抜ける
@@ -186,8 +258,7 @@ void initSystem(void)
 	powerLineSensors(0);
 	powerMarkerSensors(0);
 
-	// AD値取得
-	getADC2();
+	// ADC2のDMAで電圧・スイッチ等の最初の取得を待つ。
 	HAL_Delay(100);
 
 	// Extended board
@@ -390,7 +461,7 @@ static const char *getRunStartBlockReason(void)
 {
 	if (!isSupportedRunMode(optimalTrace)) return "MODE invalid";
 	if (insertSD() && !logRecoveryIsReady()) return "BIN storage failed";
-	if (!initIMU)
+	if (!initIMU || !BMI088val.Initialized)
 	{
 		return "IMU failed";
 	}
@@ -501,6 +572,7 @@ void loopSystem(void)
 
 		if (autoStart > 1)
 		{
+			setADC2Standby(false);
 			if (!autoRunPrepareRun(&autoRunState, autoStart, &autoRunCurrentPlan))
 			{
 				autoStart = 0U;
@@ -590,6 +662,24 @@ void loopSystem(void)
 				setupNonDisp();
 			}
 
+			const bool startScreen = !modeDSP || pattern.display == HEX_START;
+			const bool imuDisplay = modeDSP && pattern.display == HEX_SENSORS &&
+				(pattern.sensors == TEST_IMU_DEG || pattern.sensors == TEST_IMU_ACCEL);
+			const bool startCalibration = startScreen && pattern.calibration != 1;
+			const bool imuRequired = setupFlags.start || autoStart || calibratIMU || imuDisplay || startCalibration;
+			if (!imuRequired)
+			{
+				(void)setSetupIMUActive(false);
+			}
+			const bool pidScreen = pattern.display == HEX_PID_TRACE || pattern.display == HEX_PID_TRACE_OMEGA ||
+				pattern.display == HEX_PID_SPEED;
+			const bool motorTest = modeDSP && ((pidScreen && testFlags.trace_test) ||
+				(pattern.display == HEX_SENSORS && pattern.sensors == TEST_MOTOR && testFlags.motor_test));
+			const bool lineCalibration = modeDSP && pattern.display == HEX_CALIBRATION && pattern.calibration != 1;
+			const bool setupStandby = !imuRequired && !lineCalibration && !motorTest &&
+				!lineSensorPower && motorpwmL == 0 && motorpwmR == 0;
+			setADC2Standby(setupStandby);
+
 			if (setupFlags.start || autoStart)
 			{
 				if (blockRunStartIfNeeded())
@@ -616,6 +706,11 @@ void loopSystem(void)
 				ssd1306_printf(Font_16x26, "3");
 
 				patternTrace = 1;
+			}
+			else if (setupStandby)
+			{
+				// 発進待ち・設定画面で次の割り込みまでCPUを休止する。
+				__WFI();
 			}
 		}
 		break;
@@ -682,7 +777,7 @@ void loopSystem(void)
 				ssd1306_StopDMA();	// 走行開始で画面更新停止
 			}
 			patternTrace = 11;
-        }
+		}
 		break;
 
 	case 11:
@@ -983,7 +1078,13 @@ void loopSystem(void)
 		// リセット待ち
 		if(swValTact == SW_PUSH)
 		{
-			while(swValTact == SW_PUSH);	// スイッチが離されるまで待つ
+			while (swValTact == SW_PUSH)
+			{
+				(void)setSetupIMUActive(false);
+				setADC2Standby(true);
+				__WFI(); // スイッチが離されるまで待つ。
+			}
+			setADC2Standby(false);
 			softreset = true;				// ソフトウェアリセット実行
 			initSystem();			// 初期化処理実行
 			initMarkerSensor();	// マーカーセンサ初期化
@@ -992,6 +1093,7 @@ void loopSystem(void)
 			autoStart = 0;			// 自動走行フラグクリア
 			optimalTrace = 0;		// 2次走行モードクリア
 			pattern.display = HEX_START; // 16進表示モードクリア
+			pattern.calibration = 1; // 拡張UIなしでも入力待ちに戻る。
 			pattern.beforeHex = 255;	// 16進表示モードクリア
 			encClick = 0;				// ホイールクリッククリア
 			encTotalN = 0;				// エンコーダ総パルス数クリア
@@ -1000,6 +1102,12 @@ void loopSystem(void)
 			clearMarkerProcessState();	// マーカーセンサ処理状態クリア
 			softreset = false;			// ソフトウェアリセット状態を解除
 			patternTrace = 0;
+		}
+		else
+		{
+			(void)setSetupIMUActive(false);
+			setADC2Standby(true);
+			__WFI();
 		}
 		break;
 
@@ -1283,6 +1391,7 @@ void getADC2(void)
 	getMotorAD(analogVal2[0], analogVal2[1]);
 	getBatteryAD(analogVal2[2]);
 	getSwitchAD(analogVal2[3]);
+	++adc2FrameSequence;
 }
 /////////////////////////////////////////////////////////////////////
 // モジュール名 Control_ApplyMarkerCorrection_p

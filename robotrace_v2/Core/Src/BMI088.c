@@ -46,7 +46,7 @@ static bool BMI088readByte(bool sensorType, uint8_t reg, uint8_t *value)
 }
 /////////////////////////////////////////////////////////////////////
 // モジュール名 BMI088writeByte
-// 処理概要     初期化用レジスタを書き込み、次のアクセスまで待つ
+// 処理概要     初期化・電源設定のレジスタを書き込み、次のアクセスまで待つ
 // 引数         sensorType: センサー種別、reg: アドレス、val: 書込み値
 // 戻り値       true: 書込み成功、false: SPIエラー
 ////////////////////////////////////////////////////////////////////
@@ -69,7 +69,7 @@ static bool BMI088writeByte(bool sensorType, uint8_t reg, uint8_t val)
 	} else {
 		CSB2_SET;
 	}
-	// 初期化専用。Suspend時の450usを含む書込み後の待機を確保する。
+	// Suspend時の450usを含む書込み後の待機を確保する。
 	HAL_Delay(1);
 	return status == HAL_OK;
 }
@@ -163,6 +163,38 @@ bool initBMI088(void)
 		!BMI088checkRegister(ACCELE, REG_ACC_CONF, 0xFF, 0xAC)) return false;
 
 	BMI088val.Initialized = 1;
+	return true;
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 BMI088setActive
+// 処理概要     ジャイロ・加速度を設定保持のまま休止し、復帰時は設定とデータ読出しを確認する
+// 引数         active: trueで通常動作、falseで休止。メイン処理から呼ぶ。
+// 戻り値       true: 切替成功、false: 通信または設定異常
+/////////////////////////////////////////////////////////////////////
+bool BMI088setActive(bool active)
+{
+	// TIM6のSPIアクセスを切替の完了まで止める。
+	BMI088val.Initialized = 0;
+	BMI088val.tempValid = false;
+	const uint8_t gyroMode = active ? 0x00U : 0x80U;
+	const uint8_t accelMode = active ? 0x00U : 0x03U;
+	const uint8_t accelEnable = active ? 0x04U : 0x00U;
+	if (!BMI088writeByte(GYRO, REG_GYRO_LPM1, gyroMode) ||
+		!BMI088writeByte(ACCELE, REG_ACC_PWR_CONF, accelMode)) return false;
+	HAL_Delay(BMI088_ACCEL_POWER_CONFIG_DELAY_MS);
+	if (!BMI088writeByte(ACCELE, REG_ACC_PWR_CTRL, accelEnable)) return false;
+	HAL_Delay(BMI088_POWER_SETTLE_MS);
+
+	if (!BMI088checkRegister(GYRO, REG_GYRO_LPM1, 0xA0U, gyroMode) ||
+		!BMI088checkRegister(ACCELE, REG_ACC_PWR_CONF, 0x03U, accelMode) ||
+		!BMI088checkRegister(ACCELE, REG_ACC_PWR_CTRL, 0x04U, accelEnable)) return false;
+	if (active)
+	{
+		uint8_t sample[7];
+		if (!BMI088readAxisData(GYRO, REG_RATE_X_LSB, sample, 6U) ||
+			!BMI088readAxisData(ACCELE, REG_ACC_X_LSB, sample, 7U)) return false;
+		BMI088val.Initialized = 1;
+	}
 	return true;
 }
 /////////////////////////////////////////////////////////////////////

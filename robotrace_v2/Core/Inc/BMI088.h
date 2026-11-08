@@ -7,6 +7,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 //====================================//
+// 調整パラメータ
+//====================================//
+#define BMI088_POWER_SETTLE_MS 32U // 電源モード切替の待機[ms]。ジャイロの最大30msと復帰後の1kHzサンプルを含む。
+#define BMI088_ACCEL_POWER_CONFIG_DELAY_MS 5U // 加速度の電源設定から有効化・無効化までの待機[ms]。
+//====================================//
 // シンボル定義
 //====================================//
 // sensor Type
@@ -82,6 +87,7 @@ extern volatile IMUval BMI088val;
 // プロトタイプ宣言
 //====================================//
 bool initBMI088(void);
+bool BMI088setActive(bool active);
 bool BMI088getGyro(void);
 bool BMI088getAccele(void);
 bool BMI088getTemp(void);

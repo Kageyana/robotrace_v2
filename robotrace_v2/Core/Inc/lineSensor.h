@@ -6,6 +6,10 @@
 //====================================//
 #include "main.h"
 //====================================//
+// 調整パラメータ
+//====================================//
+#define LS_STANDBY_PERIOD_MULTIPLIER 2U // 消灯中のADC2トリガ周期の倍率。0.5ms×2で1ms。
+//====================================//
 // シンボル定義
 //====================================//
 #define NUM_SENSORS 10
@@ -69,6 +73,7 @@ extern bool lineSensorSettingCorrupt;
 // プロトタイプ宣言
 //====================================//
 void powerLineSensors(uint8_t onoff);
+void setLineSensorTimerStandby(bool standby);
 void beginLineSensorControlFrame1ms(void);
 void endLineSensorControlFrame1ms(void);
 void lineSensorPhaseChanged(bool phase);

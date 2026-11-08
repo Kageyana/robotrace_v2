@@ -4,6 +4,7 @@
 #include "setup.h"
 #include "analysisDisplay.h"
 #include "battery.h"
+#include "control.h"
 #include "motor.h"
 #include "pathFollower.h"
 #include <stdint.h>
@@ -291,6 +292,7 @@ static void test_motor(void)
 	data_select(&testFlags.motor_test, SW_PUSH); // モータテストの開始/停止
 	if (testFlags.motor_test == 1)
 	{
+		setADC2Standby(false);
 		motorCommandOut(motorTestPwm, motorTestPwm);
 	}
 	else
@@ -600,6 +602,16 @@ static void setup_sensors(void)
 
         // センサメニューの項目切替（範囲は列挙体で指定）
         dataTuningLR(&pattern.sensors, 1, TEST_MOTOR, TEST_RGBLED); // センサメニュー項目切替
+	if (pattern.sensors == TEST_IMU_DEG || pattern.sensors == TEST_IMU_ACCEL)
+	{
+		setADC2Standby(false);
+		if (!setSetupIMUActive(true))
+		{
+			if (pattern.sensors != pattern.beforeSensors) init_sensor_test("IMU failed", Font_7x10, 28);
+			pattern.beforeSensors = pattern.sensors;
+			return;
+		}
+	}
         // テーブルを走査して該当テストを探索
         for (uint8_t i = 0; i < sizeof(sensorTestTable) / sizeof(sensorTestTable[0]); i++)
         {
@@ -657,6 +669,7 @@ static void setup_pid(pidParam *pid, bool speedTest)
     data_select(&testFlags.trace_test, SW_PUSH);
     if (testFlags.trace_test == 1)
     {
+        setADC2Standby(false);
         if (speedTest)
         {
             // 速度試験の既存出力を維持する。通常走行の速度PID出力とは別の操作。
@@ -982,21 +995,21 @@ static void setup_start(void)
 		// 停止状態を維持
 		setTargetSpeed(0);
 
-		if (!initIMU)
+		const uint8_t startSwitch = swValTact;
+		if (startSwitch != SW_PUSH && startSwitch != SW_RIGHT) break;
+		setADC2Standby(false);
+		if (!setSetupIMUActive(true))
 		{
-			if (swValTact == SW_PUSH || swValTact == SW_RIGHT)
-			{
-				ssd1306_FillRectangle(0, 15, 127, 63, Black);
-				ssd1306_SetCursor(15, 25);
-				ssd1306_printf(Font_11x18, "Start NG");
-				ssd1306_SetCursor(20, 50);
-				ssd1306_printf(Font_6x8, "IMU failed");
-				ssd1306_UpdateScreen();
-			}
+			ssd1306_FillRectangle(0, 15, 127, 63, Black);
+			ssd1306_SetCursor(15, 25);
+			ssd1306_printf(Font_11x18, "Start NG");
+			ssd1306_SetCursor(20, 50);
+			ssd1306_printf(Font_6x8, "IMU failed");
+			ssd1306_UpdateScreen();
 			break;
 		}
 
-		if (swValTact == SW_PUSH)
+		if (startSwitch == SW_PUSH)
 		{
 			if (isLineSensorCalibrationValid())
 			{
@@ -1008,7 +1021,7 @@ static void setup_start(void)
 				pattern.calibration = 2;
 			}
 		}
-		else if (swValTact == SW_RIGHT)
+		else
 		{
 			// オートスタートの1走目前は、保存済み校正値が有効でも再校正する。
 			autoStartAfterCalibration = true;
@@ -1719,13 +1732,20 @@ void setupNonDisp(void)
 		}
 
 		// スイッチ入力待ち
-		if (swValMainTact == SW_TACT_L || swValMainTact == SW_TACT_R)
+		const uint8_t startSwitch = swValMainTact;
+		if (startSwitch == SW_TACT_L || startSwitch == SW_TACT_R)
 		{
-			if (swValMainTact == SW_TACT_L)
+			setADC2Standby(false);
+			if (!setSetupIMUActive(true))
+			{
+				led_out(0xe);
+				break;
+			}
+			if (startSwitch == SW_TACT_L)
 			{
 				mode = START_SERACH;
 			}
-			else if (swValMainTact == SW_TACT_R)
+			else
 			{
 				mode = START_OPTIMAL;
 			}

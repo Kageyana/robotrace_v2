@@ -193,7 +193,7 @@ void Interrupt1ms(void)
 
 	// IMU処理
 	bool slipGyroOk = false, slipAccelOk = false;
-	if (initIMU)
+	if (initIMU && BMI088val.Initialized)
 	{
 		if (!calibratIMU)
 		{
@@ -378,7 +378,7 @@ void Interrupt1ms(void)
 		encPulse5ms = 0; // 累積値をリセット
 		break;
 	case 2:
-		if (initIMU)
+		if (initIMU && BMI088val.Initialized)
 		{
 			if (!calibratIMU)
 			{

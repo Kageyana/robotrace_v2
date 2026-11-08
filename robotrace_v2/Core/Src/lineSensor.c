@@ -198,6 +198,21 @@ void finishLineSensorCalibration(void)
 }
 
 /////////////////////////////////////////////////////////////////////
+// モジュール名 setLineSensorTimerStandby
+// 処理概要     消灯中だけADC2を起動するTIM3の周期を延長し、点灯前に通常周期へ戻す
+// 引数         standby: trueで1ms、falseで0.5ms。点灯中は延長しない。
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+void setLineSensorTimerStandby(bool standby)
+{
+	if (standby && lineSensorPower) return;
+	const uint32_t period = htim3.Init.Period;
+	const uint32_t reload = standby ? (period + 1U) * LS_STANDBY_PERIOD_MULTIPLIER - 1U : period;
+	if (htim3.Instance->ARR == reload) return;
+	htim3.Instance->ARR = reload;
+	if (__HAL_TIM_GET_COUNTER(&htim3) > reload) __HAL_TIM_SET_COUNTER(&htim3, 0U);
+}
+/////////////////////////////////////////////////////////////////////
 // モジュール名 powerLineSensors
 // 処理概要  	ラインセンサのON/OFF処理
 // 引数     	0:OFF 1:ON
@@ -215,6 +230,7 @@ void powerLineSensors(uint8_t onoff)
 		return;
 	}
 	__HAL_TIM_DISABLE_IT(&htim3, TIM_IT_CC1);
+	if (onoff == 1U) setLineSensorTimerStandby(false);
 	__HAL_TIM_CLEAR_IT(&htim3, TIM_IT_CC1);
 	conversionPending = false;
 	++acquisitionEpoch;
