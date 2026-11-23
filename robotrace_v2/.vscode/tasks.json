@@ -9,6 +9,55 @@
         }
     },
     "tasks": [
+        {
+            "label": "BLE: Start debug bridge",
+            "type": "process",
+            "command": "${workspaceFolder}/../../STLink_bluetooth/.venv/Scripts/python.exe",
+            "args": [
+                "-u",
+                "${workspaceFolder}/../../STLink_bluetooth/bridge.py",
+                "--address",
+                "CE:F2:FF:D4:E1:BE"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "isBackground": true,
+            "problemMatcher": [
+                {
+                    "owner": "ble-debug",
+                    "pattern": {
+                        "regexp": "^(.+):(\\d+):\\s*(.*)$",
+                        "file": 1,
+                        "line": 2,
+                        "message": 3
+                    },
+                    "background": {
+                        "activeOnStart": true,
+                        "beginsPattern": "^Scanning for Robotrace-SWD\\.\\.\\.$",
+                        "endsPattern": "^Listening on 127\\.0\\.0\\.1:4441\\. Start OpenOCD\\.$"
+                    }
+                }
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "runOptions": {
+                "instanceLimit": 1
+            },
+            "detail": "BLE接続とローカル中継の待受が完了してからデバッグを開始します。"
+        },
+        {
+            "label": "BLE: Prepare debug",
+            "dependsOrder": "sequence",
+            "dependsOn": [
+                "Build + Flash",
+                "BLE: Start debug bridge"
+            ],
+            "problemMatcher": []
+        },
 		{
 			"type": "shell",
 			"label": "CubeProg: Flash project (SWD)",
@@ -28,17 +77,43 @@
 			"problemMatcher": []
 		},
 		{
+			"type": "process",
+			"label": "BLE: Flash project (SWD)",
+			"command": "${workspaceFolder}/../../STLink_bluetooth/.venv/Scripts/python.exe",
+			"args": [
+				"-u",
+				"${workspaceFolder}/../../STLink_bluetooth/flash-full.py",
+				"${command:cmake.launchTargetPath}"
+			],
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"detail": "選択中のELFをBLE経由で書き込み・照合・再起動します。中継は自動起動するため、起動中のbridge.pyは先に終了してください。"
+		},
+		{
 			"label": "Build + Flash",
 			"dependsOrder": "sequence",
 			"dependsOn": [
 				"CMake: clean rebuild",
-				"CubeProg: Flash project (SWD)"
+				"BLE: Flash project (SWD)"
 			],
 			"problemMatcher": [],
 			"group": {
 				"kind": "test",
 				"isDefault": true
 			}
+		},
+		{
+			"label": "Build + Flash (ST-Link)",
+			"dependsOrder": "sequence",
+			"dependsOn": [
+				"CMake: clean rebuild",
+				"CubeProg: Flash project (SWD)"
+			],
+			"problemMatcher": [],
+			"group": "test",
+			"detail": "従来のSTM32CubeProgrammerと有線ST-Linkで書き込みます。"
 		},
 		{
 			"type": "cmake",

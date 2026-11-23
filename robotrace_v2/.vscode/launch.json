@@ -5,6 +5,51 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "STM32Cube: Build & Debug via BLE",
+            "type": "stgdbtarget",
+            "request": "launch",
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "BLE: Prepare debug",
+            "preBuild": "",
+            "program": "${command:cmake.launchTargetPath}",
+            "gdb": "${config:STM32VSCodeExtension.cubeCLT.path}/GNU-tools-for-STM32/bin/arm-none-eabi-gdb.exe",
+            "deviceName": "STM32F446RE",
+            "deviceCore": "Cortex-M4",
+            "svdPath": "${config:STM32VSCodeExtension.cubeCLT.path}/STMicroelectronics_CMSIS_SVD/STM32F446.svd",
+            "serverExe": "openocd.exe",
+            "serverCwd": "${workspaceFolder}/../../STLink_bluetooth/.tools/openocd/bin",
+            "serverParameters": [
+                "-f",
+                "${workspaceFolder}/../../STLink_bluetooth/robotrace-swd.cfg",
+                "-c",
+                "gdb port 3333",
+                "-c",
+                "init",
+                "-c",
+                "set id [lindex [read_memory 0xe0042000 32 1] 0]; if {($id & 0xfff) != 0x421} {error {Unexpected STM32 device ID}}"
+            ],
+            "serverHost": "127.0.0.1",
+            "serverPortRegExp": "Listening on port ([0-9]+) for gdb connections",
+            "automaticallyKillServer": true,
+            "runEntry": "main",
+            "imagesAndSymbols": [],
+            "initCommands": [
+                "set remotetimeout 15",
+                "monitor reset halt"
+            ],
+            "quickReset": [
+                "monitor reset halt",
+                "tbreak main",
+                "continue"
+            ],
+            "liveWatch": {
+                "enabled": false
+            },
+            "serverRtos": {
+                "enabled": false
+            }
+        },
+        {
             "name": "Build & Debug Microcontroller - ST-Link",
             "cwd": "${workspaceFolder}",
             "type": "cortex-debug",
