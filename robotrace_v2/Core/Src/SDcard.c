@@ -12,6 +12,7 @@
 #include "calibrationConstants.h"
 #include "lineSensor.h"
 #include "logPerformance.h"
+#include "logTransfer.h"
 #include "markerSensor.h"
 #include "pathFollower.h"
 #include "sd_functions.h"
@@ -601,6 +602,16 @@ void sd_fatfs_unlock(void)
 bool sd_fatfs_is_locked(void)
 {
 	return sd_fatfs_locked;
+}
+
+uint8_t *sd_log_transfer_workspace(size_t *bytes)
+{
+    if (bytes) *bytes = 0U;
+    if (!bytes || !sd_fatfs_locked || sd_analysis_active || modeLOG || logTempOpen ||
+        logBufferWriter.flushPending || logBufferWriter.pendingPending) return NULL;
+    // Final close makes the old queue contents disposable until initLog().
+    *bytes = sizeof(logIoMemory.patch);
+    return logIoMemory.patch;
 }
 
 /////////////////////////////////////////////////////////////////////
@@ -1333,6 +1344,8 @@ finish:
 		lastRunSaved = success;
 	}
 	sd_fatfs_unlock();
+	// close・rename・番号保存まで済んだbinだけを、停止中にPCへ渡す。
+	if (success) logTransferSendSaved(logFileNumber);
 	return success;
 }
 
