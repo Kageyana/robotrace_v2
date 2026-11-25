@@ -8,6 +8,9 @@
 #define LOG_COLUMN_NODES 30U
 #define LOG_COLUMN_SHARED_CONTEXTS 102U
 #define LOG_COLUMN_SHARED_BYTES (LOG_COLUMN_SHARED_CONTEXTS * LOG_COLUMN_NODES * 2U)
+#define LOG_COLUMN_LOOKAHEAD_BYTES 64U
+_Static_assert((LOG_COLUMN_LOOKAHEAD_BYTES & (LOG_COLUMN_LOOKAHEAD_BYTES - 1U)) == 0U,
+               "lookahead ring size must be a power of two");
 #if defined(__GNUC__)
 #define LOG_COLUMN_INLINE static inline __attribute__((always_inline))
 #else
@@ -48,13 +51,14 @@ static inline int logColumnReset(LogTransferColumn *model, uint8_t *shared, size
 typedef struct {
     uint64_t low;
     uint32_t range, pending;
-    uint8_t cache, *output;
+    uint8_t cache, overflow, *output;
     size_t count, capacity;
 } LogColumnRange;
 
 LOG_COLUMN_INLINE void logColumnByte(LogColumnRange *coder, uint8_t value)
 {
     if (coder->count < coder->capacity) coder->output[coder->count] = value;
+    else coder->overflow = 1U;
     coder->count++;
 }
 
@@ -98,7 +102,9 @@ LOG_COLUMN_INLINE void logColumnNibble(LogColumnRange *coder, uint8_t *models, u
 
 /* Each range block is independent; probabilities and the record history span
  * the file. Raw fallback still advances both models, so the receiver mirrors it.
- * Input stays unchanged, allowing fallback without another 8 KiB snapshot. */
+ * Separate input/output keeps input unchanged. For input == output, writes
+ * never pass the input retained in a small lookahead ring. RAW requires a read
+ * the original block again: an encoded prefix may have overwritten it. */
 #if defined(__GNUC__)
 __attribute__((optimize("O3")))
 #endif
@@ -106,10 +112,22 @@ static uint32_t logColumnEncode(LogTransferColumn *model, const uint8_t *input,
                                 size_t length, uint8_t output[8192])
 {
     if (!length || length > 8192U || !model->stride || model->stride > 2048U) return 0;
-    LogColumnRange coder = { .range = UINT32_MAX, .pending = 1, .output = output, .capacity = 8192 };
+    const int inPlace = input == output;
+    uint8_t ahead[LOG_COLUMN_LOOKAHEAD_BYTES];
+    if (inPlace) memcpy(ahead, input, length < sizeof(ahead) ? length : sizeof(ahead));
+    LogColumnRange coder = { .range = UINT32_MAX, .pending = 1, .output = output, .capacity = 8192U };
     for (size_t i = 0; i < length; i++) {
         unsigned column = model->phase;
-        uint8_t original = input[i], delta = (uint8_t)(original - model->history[column]);
+        uint8_t original;
+        if (inPlace) {
+            const unsigned slot = i & (LOG_COLUMN_LOOKAHEAD_BYTES - 1U);
+            original = ahead[slot];
+            if (i + sizeof(ahead) < length) {
+                ahead[slot] = input[i + sizeof(ahead)];
+                coder.capacity = i + sizeof(ahead) + 1U;
+            } else coder.capacity = length;
+        } else original = input[i];
+        uint8_t delta = (uint8_t)(original - model->history[column]);
         uint8_t symbol = (uint8_t)((delta << 1) ^ -(delta >> 7));
         uint8_t *base = logColumnModel(model, column);
         logColumnNibble(&coder, base, symbol >> 4);
@@ -118,8 +136,8 @@ static uint32_t logColumnEncode(LogTransferColumn *model, const uint8_t *input,
         if (++model->phase == model->stride) model->phase = 0;
     }
     for (unsigned i = 0; i < 5; i++) logColumnShift(&coder);
-    if (coder.count < length) return (uint32_t)coder.count | (uint32_t)(model->stride | 0x2000U) << 16;
-    memcpy(output, input, length);
+    if (!coder.overflow && coder.count < length) return (uint32_t)coder.count | (uint32_t)(model->stride | 0x2000U) << 16;
+    if (!inPlace) memcpy(output, input, length);
     return (uint32_t)length | (uint32_t)(model->stride | 0x1000U) << 16;
 }
 #endif

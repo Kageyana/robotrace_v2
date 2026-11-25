@@ -18,7 +18,6 @@ volatile LogTransferMailbox logTransferMailbox = {
 };
 static uint32_t frameCounter;
 static LogTransferColumn columnModel;
-static uint8_t nextEncoded[LOG_TRANSFER_BLOCK_BYTES / 2U];
 _Static_assert(offsetof(LogTransferMailbox, hostSession) == 28U, "PC control offset");
 _Static_assert(offsetof(LogTransferMailbox, data) == 76U, "PC payload offset");
 _Static_assert(sizeof(LogTransferMailbox) == 76U + LOG_TRANSFER_BLOCK_BYTES, "PC mailbox layout");
@@ -117,8 +116,13 @@ void logTransferSendSaved(uint16_t number)
     crc = logBinaryCrcUpdate(crc, raw, length);
     logTransferMailbox.frame = 0U;
     __DMB();
-    uint32_t coding = logColumnEncode(&columnModel, raw, length, (uint8_t *)logTransferMailbox.data);
+    uint32_t coding = logColumnEncode(&columnModel, raw, length, raw);
     if (!coding) { error = LOG_TRANSFER_BUSY; goto finish; }
+    if ((coding >> 28) == 1U &&
+        (f_lseek(&file, 0U) != FR_OK || f_read(&file, raw, (UINT)length, &received) != FR_OK || received != length)) {
+        error = LOG_TRANSFER_READ; goto finish;
+    }
+    memcpy((uint8_t *)logTransferMailbox.data, raw, coding & 0xffffU);
     while (offset < logTransferMailbox.fileBytes) {
         // 確認までは公開した下半分を保持する。
         logTransferMailbox.frame = 0U;
@@ -134,7 +138,13 @@ void logTransferSendSaved(uint16_t number)
             readFailed = f_read(&file, raw, (UINT)nextLength, &received) != FR_OK || received != nextLength;
             if (!readFailed) {
                 crc = logBinaryCrcUpdate(crc, raw, nextLength);
-                nextCoding = logColumnEncode(&columnModel, raw, nextLength, nextEncoded);
+                nextCoding = logColumnEncode(&columnModel, raw, nextLength, raw);
+                /* RAW fallback may have overwritten a consumed input prefix.
+                 * Restore from the unchanged SD original; models advanced once. */
+                if ((nextCoding >> 28) == 1U) {
+                    readFailed = f_lseek(&file, offset + length) != FR_OK ||
+                        f_read(&file, raw, (UINT)nextLength, &received) != FR_OK || received != nextLength;
+                }
             }
         }
         error = transferWaitAck(session, frame);
@@ -146,7 +156,7 @@ void logTransferSendSaved(uint16_t number)
         if (length) {
             logTransferMailbox.frame = 0U;
             __DMB();
-            memcpy((uint8_t *)logTransferMailbox.data, nextEncoded, nextCoding & 0xffffU);
+            memcpy((uint8_t *)logTransferMailbox.data, raw, nextCoding & 0xffffU);
             coding = nextCoding;
         }
     }
