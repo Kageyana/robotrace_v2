@@ -72,7 +72,7 @@ typedef struct
 } LogBufferWriter;
 
 static LogBufferWriter logBufferWriter;
-_Alignas(LOG_BUFFER_SECTOR_SIZE_BYTES) LogIoMemory logIoMemory;
+LogIoMemory logIoMemory;
 #define logBuffers (logIoMemory.logging)
 _Static_assert(sizeof(logIoMemory) == 6144U, "shared log I/O memory must remain 6 KiB");
 #if ROBOTRACE_LOG_PERFORMANCE
