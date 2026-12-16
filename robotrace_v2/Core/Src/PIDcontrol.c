@@ -51,14 +51,16 @@ LineTraceLog lineTraceLog;
 // モジュール名 applyLineTraceOmegaCurveFeedForward
 // 処理概要     低速小Rカーブで曲率由来FFとラインセンサーFBを分離して目標角速度を作る
 // 引数         sensorTarget:センサー偏差由来の目標角速度[deg/s], sensorDiff:左右センサー合成差
+//              targetSpeedReference:目標速度[58.019 pulse/mm基準のpulse/ms]
 // 戻り値       曲率FF反映後の目標角速度[deg/s]
 /////////////////////////////////////////////////////////////////////
-static int32_t applyLineTraceOmegaCurveFeedForward(int32_t sensorTarget, int32_t sensorDiff)
+static int32_t applyLineTraceOmegaCurveFeedForward(int32_t sensorTarget, int32_t sensorDiff,
+		int32_t targetSpeedReference)
 {
 	if (!LINE_TRACE_OMEGA_CURVE_FF_ENABLE ||
 			optimalTrace != BOOST_DISTANCE ||
 			targetSpeed == 0 ||
-			targetSpeed > LINE_TRACE_OMEGA_CURVE_FF_MAX_SPEED_PULSE ||
+			targetSpeedReference > LINE_TRACE_OMEGA_CURVE_FF_MAX_SPEED_PULSE ||
 			numPPADarry <= 0 ||
 			optimalIndex >= (uint16_t)numPPADarry ||
 			sensorDiff == 0)
@@ -495,17 +497,19 @@ void motorControlTraceOmegaFB(void)
 	}
 	sensorDiff = senR - senL;
 	// 高速時は目標側の速度倍率だけを抑え、ジャイロFBの強さは維持する。
-	int32_t sensorSpeedPulse = encCurrentN;
-	const int32_t referenceSpeedPulse = (int32_t)(LINE_TRACE_OMEGA_REFERENCE_SPEED_MPS * PULSE_MILLIMETER);
+	float sensorSpeedPulse = (float)encCurrentN * CONTROL_PULSES_PER_ENCODER_PULSE;
+	const int32_t referenceSpeedPulse = (int32_t)(LINE_TRACE_OMEGA_REFERENCE_SPEED_MPS *
+			CONTROL_REFERENCE_PULSE_MILLIMETER);
 	if (sensorSpeedPulse > referenceSpeedPulse)
 		sensorSpeedPulse = referenceSpeedPulse;
 	else if (sensorSpeedPulse < -referenceSpeedPulse)
 		sensorSpeedPulse = -referenceSpeedPulse;
-	target = (sensorDiff * sensorSpeedPulse) >> 9;
-	target = applyLineTraceOmegaCurveFeedForward(target, sensorDiff);
+	target = (int32_t)((float)sensorDiff * sensorSpeedPulse) >> 9;
+	const int32_t targetSpeedReference = (int32_t)(targetSpeedCommand_m_s * CONTROL_REFERENCE_PULSE_MILLIMETER);
+	target = applyLineTraceOmegaCurveFeedForward(target, sensorDiff, targetSpeedReference);
 	if (LINE_TRACE_OMEGA_TARGET_CAP_ENABLE &&
 			optimalTrace == BOOST_DISTANCE &&
-			targetSpeed <= LINE_TRACE_OMEGA_TARGET_CAP_MAX_SPEED_PULSE)
+			targetSpeedReference <= LINE_TRACE_OMEGA_TARGET_CAP_MAX_SPEED_PULSE)
 	{
 		if (target > LINE_TRACE_OMEGA_TARGET_CAP_ABS_DEG_S)
 			target = LINE_TRACE_OMEGA_TARGET_CAP_ABS_DEG_S;
@@ -552,15 +556,14 @@ void motorControlTraceOmegaFB(void)
 ///////////////////////////////////////////////////////////////////////////
 void motorControlSpeed(void)
 {
-	int32_t iP, iI, iD, iRet, Dev, Dif;
+	int32_t iP, iI, iD, iRet;
 	static int16_t feedForwardPwm = 0;	/* フィードフォワードPWM値を保持して再利用 */
 	float targetSpeed_mm_s;
 	float crr;
-	int32_t dEncSpeed_p;
 
 	// 駆動モーター用PWM値計算
-dEncSpeed_p = encCurrentN; // 速度制御は生エンコーダを使用する。
-	Dev = (int16_t)targetSpeed - dEncSpeed_p; // 偏差
+	const int32_t Dev = (int32_t)targetSpeed - encCurrentN;
+	const float devReference = (float)Dev * CONTROL_PULSES_PER_ENCODER_PULSE;
 	// 目標値を変更したタイミングで積分項リセットとフィードフォワード更新を同時に実施
 	if (targetSpeed != speedTargetBefore)
 	{
@@ -575,19 +578,18 @@ dEncSpeed_p = encCurrentN; // 速度制御は生エンコーダを使用する�
 	// I成分積算 アンチワインドアップ
 	if(veloCtrl.pwm <= 1000 && veloCtrl.pwm >= -1000)
 	{
-		veloCtrl.Int += (float)Dev * 0.001f;
+		veloCtrl.Int += devReference * 0.001f;
 	}
 	if (veloCtrl.Int > 10000.0f)
 		veloCtrl.Int = 10000.0f; // I成分リミット
 	else if (veloCtrl.Int < -10000.0f)
 		veloCtrl.Int = -10000.0f;
 
-	// veloCtrl.Int += (float)Dev * 0.001f;	// 時間積分
-	Dif = Dev - speedEncoderBefore;		// 微分　dゲイン1/1000倍
+	const float difReference = (float)(Dev - speedEncoderBefore) * CONTROL_PULSES_PER_ENCODER_PULSE;
 
-	iP = veloCtrl.kp * Dev;		// 比例
+	iP = veloCtrl.kp * devReference;	// 比例
 	iI = veloCtrl.ki * veloCtrl.Int; // 積分
-	iD = veloCtrl.kd * Dif;		// 微分
+	iD = veloCtrl.kd * difReference;	// 微分
 	// PID制御出力にフィードフォワード補償を加えて応答を改善
 	iRet = iP + iI + iD + feedForwardPwm;
 
@@ -613,6 +615,7 @@ static void updateWheelSpeedPID(pidParam *pid, int16_t targetEnc, int16_t curren
     int16_t *previousTarget, int16_t *previousError, int16_t *feedForward, float crr)
 {
     int32_t dev = (int32_t)targetEnc - (int32_t)currentEnc;
+    float devReference = (float)dev * CONTROL_PULSES_PER_ENCODER_PULSE;
     if (targetEnc != *previousTarget)
     {
         pid->Int = 0.0f;
@@ -622,14 +625,14 @@ static void updateWheelSpeedPID(pidParam *pid, int16_t targetEnc, int16_t curren
     }
     // 飽和していないときだけ積分する既存の左右速度PID条件を維持する。
     if (pid->pwm < 1000 && pid->pwm > -1000)
-        pid->Int += (float)dev * 0.001f;
+        pid->Int += devReference * 0.001f;
     if (pid->Int > 10000.0f) pid->Int = 10000.0f;
     if (pid->Int < -10000.0f) pid->Int = -10000.0f;
 
-    int32_t dif = dev - *previousError;
-    int32_t iP = pid->kp * dev;
+    float difReference = (float)(dev - *previousError) * CONTROL_PULSES_PER_ENCODER_PULSE;
+    int32_t iP = (int32_t)(pid->kp * devReference);
     int32_t iI = (int32_t)(pid->ki * pid->Int);
-    int32_t iD = pid->kd * dif;
+    int32_t iD = (int32_t)(pid->kd * difReference);
     int32_t output = iP + iI + iD + *feedForward;
     if (output > 1000) output = 1000;
     if (output < -1000) output = -1000;

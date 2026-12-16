@@ -2,6 +2,7 @@
 // インクルード
 //====================================//
 #include "emergencyStop.h"
+#include "encoder.h"
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
@@ -81,7 +82,8 @@ bool cntEmcStopAngleY(void)
 bool cntEmcStopEncStop(void)
 {
 	// 緊急停止条件
-	if (abs(encCurrentN) < 20)
+	const float stopSpeedPulse = 20.0F * ENCODER_PULSES_PER_CONTROL_PULSE;
+	if ((float)abs(encCurrentN) < stopSpeedPulse)
 	{
 		cntEncStop++;
 	}

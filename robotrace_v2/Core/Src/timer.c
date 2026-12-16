@@ -319,10 +319,10 @@ void Interrupt1ms(void)
 		// ライン追従＋左右独立速度制御
 		motorControlTraceOmegaFB();
 
-		int16_t delta = lineTraceOmegaFBCtrl.pwm;
+		int16_t delta = (int16_t)(lineTraceOmegaFBCtrl.pwm * ENCODER_PULSES_PER_CONTROL_PULSE);
 		int16_t targetL = (int16_t)targetSpeed + delta;
 		int16_t targetR = (int16_t)targetSpeed - delta;
-		const int16_t TARGET_MAX = (int16_t)PULSE_MILLIMETER * 5;
+		const int16_t TARGET_MAX = (int16_t)(5.0F * PULSE_MILLIMETER);
 		lineTraceLog.wheelLimitFlags =
 			((targetL > TARGET_MAX) ? 1U : 0U) | ((targetL < -TARGET_MAX) ? 2U : 0U) |
 			((targetR > TARGET_MAX) ? 4U : 0U) | ((targetR < -TARGET_MAX) ? 8U : 0U);

@@ -13,7 +13,7 @@
 #define TYPE_FLOAT 1 // float型
 
 #define PUSHTIME 5 // 長押し判定時間[x50ms]
-#define WHEEL_CLICK 800 // ホイールクリックのパルス数
+#define WHEEL_CLICK 1367 // 減速比12:41で車輪を約70度回すと画面が切り替わる[pulse]
 
 //====================================//
 // 調整パラメータ

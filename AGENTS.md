@@ -52,7 +52,8 @@
 
 - XY原点はスタートマーカー。角度・ジャイロZはCW正、前進モーター・左右エンコーダは正。ライン`sensor[0]`は左端、`markerSensorL/R`は実機左右。
 - BMI088生加速度+Yはユーザー確認済みの機体前方。`BMI088getAccele()`でYを反転しない。他軸の物理方向はこの確認から推測しない。
-- 既存の機体値はタイヤ径23.5mm、トレッド幅11mm、減速比2、エンコーダ512カウント/回転・4逓倍。距離換算の正は寸法の理論計算ではなく実測済み`calibrationConstants.h`の58019pulse/m（動力1m×5走の平均）。`PULSE_MILLIMETER=PULSE_METER/1000.0F`、`encCurrentN`は左右平均のpulse/ms。
+- 機体値はタイヤ径23.5mm、トレッド幅11mm、駆動ギア12:41（モーター12歯、車輪41歯）、エンコーダ512カウント/回転・4逓倍とする。距離と速度の換算には`calibrationConstants.h`の実測値91,458 pulse/mを使う。`PULSE_MILLIMETER=PULSE_METER/1000.0F`とし、`encCurrentN`は左右平均のpulse/msとする。
+- 速度FFにはモーター回転数と車輪回転数の比41/12を使う。保存済みの速度PIDゲインとライン操舵の設定は58.019 pulse/mmを基準に使い、左右輪の速度指令は現行のパルス数に換算する。
 - IMU校正は同ヘッダの100サンプルを共通基準とする。換算・校正基準の変更には実測校正とログ受入条件の再検証を伴う。
 - BMI088 SPI2はAPB1 45MHz/8=5.625MHz。`.ioc`と生成コードを一致させる。
 - ハード変更はSTEP・KiCad回路図/PCB・`.ioc`・関連ソースを確認する。コード内パラメータを基準とし、設計・実測との不一致を明示する。未確認寸法や回帰で求めた経験値を実機寸法へ転記しない。
@@ -168,8 +169,8 @@ CSV列数は派生列を含み、Bはbin保存レコード長。列位置は方�
 - 一次/DISTANCE/SLIPはライン使用周期診断とスリップ9列を保存し、PATH系は経路・補正・計画XY・前後進捗診断を保存する。PATH系にないスリップ列を正常0と扱わない。
 - `filteredROC_mm`は同じ行のindexに対応する計画一次半径。一次・未計画・範囲外・PATH延長部の0は未定義。瞬時`ROC`や短縮後の幾何半径と区別する。
 - PATH進捗診断は区間Delta/Countと走行累積を区別し、候補値はvalid/age/理由を併用する。マーカー補正列は版30では0。意味と単位は[進捗補正](doc/path-progress-correction.md)・[ライン診断](doc/line-control-log.md)・[計画ROC列](doc/filtered-roc-log.md)を参照する。
-- 終了時は番号付きbinを確定し、機体でCSV化しない。起動時はヘッダ・スキーマ・実長・未確定tmpを確認し、解析元を開く時に全CRCを検証する。未取込原本を機体で自動削除しない。
-- PC取込は`C:\tool\AutoCopyCsvFromSd`、CSV保存先は`F:\Dropbox\Document\robotrace\Log\v2`。temp原本保持・全CRC・コピー照合後のSD削除という契約は[PC取込](doc/pc-binary-log-import.md)を参照する。
+- 終了時は番号付きbinを確定し、機体でCSV化しない。起動時はヘッダ・スキーマ・実長・未確定tmpを確認する。次走計画の解析元を開く時は、現在の`PULSE_METER`とログの`encoderPulsePerMeter`が一致することと、全CRCを確認する。未取込原本を機体で自動削除しない。
+- PC取込は`C:\tools\AutoCopyCsvFromSd`、CSV保存先は`F:\Dropbox\Document\robotrace\Log\v2`とする。CSV変換では各ログに記録された`encoderPulsePerMeter`を使う。temp原本保持・全CRC・コピー照合後のSD削除については[PC取込](doc/pc-binary-log-import.md)を参照する。
 - `fwVersion/gitCommit/buildDate/buildTime/branch`、要求方式・参照番号・校正・設定を確認する。保存ビルド情報だけで実機への配置一致や走行日を断定しない。
 
 制御変更は両構成ビルドと割り込み競合、ログ形式変更は最初の実ログ、`.ioc`変更は再生成・ビルド・GPIO競合を確認する。ローカル検証入口は`validation/`の実在一覧から選ぶ。履歴文書にあるだけの不在スクリプトを実行済み扱いしない。

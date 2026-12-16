@@ -9,8 +9,11 @@
 //====================================//
 // シンボル定義
 //====================================//
-#define PULSE_METER CALIBRATED_ENCODER_PULSE_PER_METER		 // 動力1m×5走で左右平均距離を検証。左右個別値は診断用[pulse/m]
+#define PULSE_METER CALIBRATED_ENCODER_PULSE_PER_METER // 左右平均の実測校正値[pulse/m]
 #define PULSE_MILLIMETER (PULSE_METER / 1000.0F) // 1mmのカウント
+#define CONTROL_REFERENCE_PULSE_MILLIMETER 58.019F // 既存ゲイン・閾値を設定したときの換算値[pulse/mm]
+#define CONTROL_PULSES_PER_ENCODER_PULSE (CONTROL_REFERENCE_PULSE_MILLIMETER / PULSE_MILLIMETER)
+#define ENCODER_PULSES_PER_CONTROL_PULSE (PULSE_MILLIMETER / CONTROL_REFERENCE_PULSE_MILLIMETER)
 
 #define ENC_TIM_HANDLER_R htim8
 #define ENC_TIM_HANDLER_L htim4

@@ -8,6 +8,7 @@
 #include "SDcard.h"
 #include "courseAnalysis.h"
 #include "calibrationConstants.h"
+#include "encoder.h"
 #include "markerSensor.h"
 #include "logPerformance.h"
 #include <errno.h>
@@ -17,6 +18,7 @@
 #include <string.h>
 
 #define CROSSSEG_MAX 128
+#define LOG_MAX_SPEED_CHANGE_PULSE (500.0F * ENCODER_PULSES_PER_CONTROL_PULSE)
 #define logBuffers (logIoMemory.logging)
 enum { LOG_READ_RECORD_BYTES = LOG_RECORD_SIZE_BYTES };
 //====================================//
@@ -253,7 +255,7 @@ bool logStorageScanRecords(FIL *file, const LogBinaryHeader *header, const LogSa
 		}
 		// encCurrentCorr_p は1ms当たりのパルス数。ログ間隔[ms]を掛けて累積距離と比較する。
 		if (correctedPulse >= 0) correctedPulseTotal += (int64_t)correctedPulse * (time - beforeTime);
-		if (abs((int32_t)speed - (int32_t)beforeSpeed) > 500)
+		if ((float)abs((int32_t)speed - (int32_t)beforeSpeed) > LOG_MAX_SPEED_CHANGE_PULSE)
 		{
 			speed = beforeSpeed;
 		}
@@ -471,7 +473,7 @@ FRESULT logSourceOpen(FIL *file, int logNumber, LogSourcePurpose purpose)
     LogBinaryHeader header;
     UINT read;
     uint32_t crc;
-    int32_t mode;
+    int32_t mode, pulsePerMeter;
     if (!logStorageReadContainerHeader(file, number, &header) ||
         f_lseek(file, LOG_BINARY_HEADER_BYTES + (FSIZE_t)header.rows * header.recordBytes + header.schemaBytes) != FR_OK ||
         f_read(file, columnTitle, header.metadataBytes, &read) != FR_OK || read != header.metadataBytes) goto invalid;
@@ -481,6 +483,8 @@ FRESULT logSourceOpen(FIL *file, int logNumber, LogSourcePurpose purpose)
         memchr(columnTitle, '\0', header.metadataBytes) != NULL ||
         ~logBinaryCrcUpdate(UINT32_MAX, (const uint8_t *)columnTitle, header.metadataBytes) != header.metadataCrc ||
         schema == NULL || !logMetadataReadMode(columnTitle, &mode) ||
+        !logMetadataReadInt(columnTitle, "encoderPulsePerMeter", &pulsePerMeter) ||
+        pulsePerMeter != PULSE_METER ||
         mode < 0 || mode > UINT8_MAX ||
         (mode != BOOST_NONE && mode != BOOST_DISTANCE && !isPathRunMode((uint8_t)mode)) ||
         schema->lineTrace == isPathRunMode((uint8_t)mode) ||
@@ -524,7 +528,7 @@ static void logProcessRecord(void)
 {
     LogRecord *rec = &binarySource.record;
     int16_t speed = (int16_t)rec->encCurrentN;
-    if (abs((int32_t)speed - binarySource.previousSpeed) > 500) {
+    if ((float)abs((int32_t)speed - binarySource.previousSpeed) > LOG_MAX_SPEED_CHANGE_PULSE) {
         speed = binarySource.previousSpeed;
         rec->encCurrentN = (uint16_t)speed;
     }

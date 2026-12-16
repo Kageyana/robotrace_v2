@@ -47,22 +47,22 @@
 #define KD6		25 // 角速度FB付きライン追従の微分ゲイン既定値[実装スケールの整数値]。
 
 // ライン偏差から目標角速度を作る速度倍率の上限（速度指令自体は制限しない）
-#define LINE_TRACE_OMEGA_REFERENCE_SPEED_MPS 2.5F // 基準速度[m/s]。1ms平均エンコーダ値へ換算して整数未満を切り捨て、正逆両方向に適用する。SD設定対象外。
+#define LINE_TRACE_OMEGA_REFERENCE_SPEED_MPS 2.5F // 基準速度[m/s]。正逆両方向に適用する。SD設定対象外。
 
 // BOOST_DISTANCE低速カーブで過大なライン角速度目標を抑える採用設定
 #define LINE_TRACE_OMEGA_TARGET_CAP_ENABLE 1 // 低速DISTANCE走行のライン角速度目標制限[0:無効、1:有効]。
 #define LINE_TRACE_OMEGA_TARGET_CAP_ABS_DEG_S 1200 // 制限を適用したときの目標角速度の絶対値上限[deg/s]。
-#define LINE_TRACE_OMEGA_TARGET_CAP_MAX_SPEED_PULSE 90 // 目標角速度制限を適用する目標速度の上限[pulse/ms]。
+#define LINE_TRACE_OMEGA_TARGET_CAP_MAX_SPEED_PULSE 90 // 目標角速度制限を適用する目標速度の上限[58.019 pulse/mm基準のpulse/ms]。
 #define LINE_TRACE_OMEGA_CURVE_FF_ENABLE 1 // 低速小Rカーブの曲率フィードフォワード[0:無効、1:有効]。
 #define LINE_TRACE_OMEGA_CURVE_FF_ROC_MAX_MM 200 // 曲率FFを適用する曲率半径の絶対値上限[mm]。
 #define LINE_TRACE_OMEGA_CURVE_FF_ROC_MIN_MM 80 // 曲率FFの計算に使う曲率半径の絶対値下限[mm]。
-#define LINE_TRACE_OMEGA_CURVE_FF_MAX_SPEED_PULSE 95 // 曲率FFを適用する目標速度の上限[pulse/ms]。
+#define LINE_TRACE_OMEGA_CURVE_FF_MAX_SPEED_PULSE 95 // 曲率FFを適用する目標速度の上限[58.019 pulse/mm基準のpulse/ms]。
 #define LINE_TRACE_OMEGA_CURVE_FF_GAIN_PCT 100 // 曲率から計算した目標角速度へ掛ける倍率[%]。
 #define LINE_TRACE_OMEGA_CURVE_FB_SCALE_PCT 35 // 曲率FF適用中のラインセンサーFBの倍率[%]。
 
 // 速度フィードフォワード関連定義
 #define SPEED_FEEDFORWARD_GAIN_DEFAULT          150 // 速度FFの転がり抵抗係数の既定値[Crr ×1000]。150でCrr=0.150。
-#define SPEED_FEEDFORWARD_GEAR_RATIO            2.0f // 速度FFモデルのモーター回転数/車輪回転数[無次元]。
+#define SPEED_FEEDFORWARD_GEAR_RATIO            (41.0F / 12.0F) // 速度FFモデルのモーター回転数/車輪回転数[無次元]。
 #define SPEED_FEEDFORWARD_EFFICIENCY            0.90f // 速度FFモデルのギア伝達効率[無次元]。
 #define SPEED_FEEDFORWARD_KV_RPM_PER_V          2710.0f // 速度FFモデルのモーター速度定数[rpm/V]。
 #define SPEED_FEEDFORWARD_S_RPM_PER_MNM         2240.0f // 速度FFモデルのモーター速度/トルク勾配[rpm/mNm]。
@@ -112,7 +112,7 @@ typedef struct {
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
-extern uint16_t	targetSpeed;	// 目標速度[pulse/ms]。10m/sの580pulse/msまで保持する。
+extern uint16_t	targetSpeed;	// 目標速度[pulse/ms]。実測校正値を使って10m/sまで換算する。
 extern float	targetSpeedCommand_m_s;	// setTargetSpeedで指定した速度指令値[m/s]
 extern float    targetAngularVelocity;  // 目標角速度
 
