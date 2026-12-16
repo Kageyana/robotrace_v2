@@ -68,7 +68,8 @@ void sendLED(void)
 		}
 
 		datasentflag = true;
-		HAL_TIMEx_PWMN_Start_DMA(&htim1, TIM_CHANNEL_3, pwmData, indx);
+		// TIM1のDMAは16ビット転送。HALにはバッファのアドレスを渡す。
+		HAL_TIMEx_PWMN_Start_DMA(&htim1, TIM_CHANNEL_3, (uint32_t *)pwmData, indx);
 	}
 }
 ///////////////////////////////////////////////////////////////////////////

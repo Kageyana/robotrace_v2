@@ -234,7 +234,8 @@ void initSystem(void)
 		// 制御計算中もLED位相とADC完了を処理できるよう、タイマー開始前に設定する。
 		HAL_NVIC_SetPriority(TIM6_DAC_IRQn, CONTROL_IRQ_PREEMPT_PRIORITY, 0U);
 		// ADC
-		resultHAL[1] = HAL_ADC_Start_DMA(&hadc2, analogVal2, 4);
+		// ADC2のDMAは16ビット転送。HALにはバッファのアドレスを渡す。
+		resultHAL[1] = HAL_ADC_Start_DMA(&hadc2, (uint32_t *)analogVal2, 4U);
 
 		// Encoder count
 		resultHAL[2] = HAL_TIM_Encoder_Start(&ENC_TIM_HANDLER_R, TIM_CHANNEL_ALL);

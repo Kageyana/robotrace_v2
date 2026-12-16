@@ -19,7 +19,7 @@
 //====================================//
 // インクルード
 //====================================//
-#include "diskio.h"
+#include "ff_gen_drv.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,7 +41,7 @@ extern volatile int g_sd_last_read_multi_status;
 DSTATUS SD_disk_status(BYTE drv);
 DSTATUS SD_disk_initialize(BYTE drv);
 DRESULT SD_disk_read(BYTE pdrv, BYTE *buff, DWORD sector, UINT count);
-DRESULT SD_disk_write(BYTE pdrv,  BYTE *buff, DWORD sector, UINT count);
+DRESULT SD_disk_write(BYTE pdrv, const BYTE *buff, DWORD sector, UINT count);
 DRESULT SD_disk_ioctl(BYTE pdrv, BYTE cmd, void *buff);
 
 #ifdef __cplusplus

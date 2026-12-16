@@ -17,10 +17,9 @@
 //====================================//
 // インクルード
 //====================================//
-#include "diskio.h"
+#include "sd_diskio_spi.h"
 #include "sd_spi.h"
 #include "logPerformance.h"
-#include "ff_gen_drv.h"
 // Debug: last SD read request/status for f_gets error logs
 //====================================//
 // グローバル変数の宣言、定義
@@ -103,7 +102,7 @@ DRESULT SD_disk_read(BYTE pdrv, BYTE *buff, DWORD sector, UINT count) {
     return RES_OK;
 }
 
-DRESULT SD_disk_write(BYTE pdrv,  BYTE *buff, DWORD sector, UINT count) {
+DRESULT SD_disk_write(BYTE pdrv, const BYTE *buff, DWORD sector, UINT count) {
     if (pdrv || !count) return RES_PARERR;
     if (!card_initialized) return RES_NOTRDY;
     if (!sd_sector_count_valid) {
@@ -128,9 +127,9 @@ DRESULT SD_disk_write(BYTE pdrv,  BYTE *buff, DWORD sector, UINT count) {
         uint8_t attempt = 0;
         while (attempt < 1) {
             if (count == 1) {
-                status = SD_WriteBlocks((const uint8_t *)buff, sector, 1);
+                status = SD_WriteBlocks(buff, sector, 1);
             } else {
-                status = SD_WriteMultiBlocks((const uint8_t *)buff, sector, count);
+                status = SD_WriteMultiBlocks(buff, sector, count);
             }
             if (status == SD_OK) {
                 break;
