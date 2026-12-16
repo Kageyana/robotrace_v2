@@ -11,6 +11,7 @@
 #include "PIDcontrol.h"
 #include "encoder.h"
 #include "motor.h"
+#include "logTransfer.h"
 #include "fatfs.h"
 #include "battery.h"
 #include <math.h>
@@ -172,6 +173,61 @@ static bool updateDisplayDmaAndWait(uint32_t timeout_ms)
 static void showSlipAnalysisProgress(const char *stage, uint32_t lineNo)
 {
 	analysisDisplayProgress(stage, lineNo);
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 showRunLogStatus
+// 処理概要     走行結果の下にSD保存状態とBLE送信状態を表示する
+// 引数         sdStatus: SD保存状態、bleStatus: BLE送信状態。NULLなら空欄
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+static void showRunLogStatus(const char *sdStatus, const char *bleStatus)
+{
+	// 6ピクセル幅の文字21個で、前の状態の文字まで上書きする。
+	ssd1306_SetCursor(0, 48);
+	ssd1306_printf(Font_6x8, "%-21s", sdStatus);
+	ssd1306_SetCursor(0, 56);
+	ssd1306_printf(Font_6x8, "%-21s", bleStatus ? bleStatus : "");
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 showRunLogTransfer
+// 処理概要     SD保存完了と転送中または最終結果を併記する
+// 引数         state: BLEログ送信状態
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+static void showRunLogTransfer(LogTransferState state)
+{
+	if (__get_IPSR() != 0U) return;
+	const char *const labels[] = {
+		[LOG_TRANSFER_SENDING] = "BLE Sending",
+		[LOG_TRANSFER_SENT] = "BLE Sent",
+		[LOG_TRANSFER_NO_RECEIVER] = "BLE No receiver",
+		[LOG_TRANSFER_FAILED] = "BLE Failed",
+	};
+	showRunLogStatus("SD Saved", labels[state]);
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 saveRunLog
+// 処理概要     走行ログを確定し、画面がある場合は保存と転送の状態を表示する
+// 引数         なし
+// 戻り値       true: SD保存完了、false: SD保存失敗
+/////////////////////////////////////////////////////////////////////
+static bool saveRunLog(void)
+{
+	if (modeDSP)
+	{
+		showRunLogStatus("SD Writing", NULL);
+		logTransferSetStatusCallback(showRunLogTransfer);
+	}
+	bool saved = endLog();
+	if (modeDSP)
+	{
+		logTransferSetStatusCallback(NULL);
+		if (!saved)
+		{
+			showRunLogStatus(logOverflow || markerOverflow ? "SD Buffer overflow" : "SD Write failed", "BLE Skipped");
+		}
+	}
+	return saved;
 }
 /////////////////////////////////////////////////////////////////////
 // モジュール名 finishBinaryLogStorage
@@ -955,21 +1011,17 @@ void loopSystem(void)
 
 		int16_t savedLogNo = 0;
 		bool logSaved = false;
-		// 追加: 表示用の予測ログ番号はSD空でも落ちないようガード
-		int16_t predictedLogNo = getLastLogNumber();
-		if (modeLOG)
+		if (modeDSP)
 		{
-			ssd1306_FillRectangle(0, 15, 127, 63, Black); // メイン表示空白埋め
-			ssd1306_SetCursor(0, 25);
-			ssd1306_printf(Font_11x18, "log %d", predictedLogNo);
-			ssd1306_SetCursor(0, 45);
-			ssd1306_printf(Font_11x18, "Writing");
-
-			logSaved = endLog(); // ログ保存終了
-
-			ssd1306_SetCursor(0, 45);
-			ssd1306_printf(Font_11x18, logSaved ? "Written" : "Write failed");
+			ssd1306_FillRectangle(0, 15, 127, 63, Black);
+			ssd1306_SetCursor(0, 16);
+			if (modeLOG) ssd1306_printf(Font_7x10, "Log %d", getLastLogNumber());
+			else ssd1306_printf(Font_7x10, "Time");
+			ssd1306_SetCursor(0, 28);
+			ssd1306_printf(Font_11x18, "%6.3f[s]", (float)goalTime / 1000);
 		}
+		if (modeLOG) logSaved = saveRunLog();
+		else if (modeDSP) showRunLogStatus("SD No log", "BLE Skipped");
 
 		if (autoStart > 0)
 		{
@@ -984,16 +1036,16 @@ void loopSystem(void)
 			{
 				if (modeDSP)
 				{
-					ssd1306_FillRectangle(0, 15, 127, 63, Black);
-					ssd1306_SetCursor(0, 25);
-					ssd1306_printf(Font_11x18, "Auto stop");
-					ssd1306_SetCursor(0, 45);
+					ssd1306_FillRectangle(0, 15, 127, 47, Black);
+					ssd1306_SetCursor(0, 16);
+					ssd1306_printf(Font_7x10, "Auto stop");
+					ssd1306_SetCursor(0, 32);
 					if (!logSaved)
-						ssd1306_printf(Font_11x18, "Log failed");
+						ssd1306_printf(Font_7x10, "Log failed");
 					else if (!primaryRouteValid)
 						ssd1306_printf(Font_6x8, "Route reason %u", logLastPrimaryRouteReason());
 					else
-						ssd1306_printf(Font_11x18, "Run invalid");
+						ssd1306_printf(Font_7x10, "Run invalid");
 				}
 				autoStart = 0;
 				autoStartAnalyze = 0;
@@ -1012,13 +1064,11 @@ void loopSystem(void)
 				autoStartAnalyze = 0;
 				autoRunAbortSeries(&autoRunState);
 				bool storageReady = finishBinaryLogStorage();
-				// 5走終了。bin保存状態を確認して終了を表示する。
-				if (storageReady) {
-				ssd1306_FillRectangle(0, 15, 127, 63, Black); // メイン表示空白埋め
-				ssd1306_SetCursor(0, 15);
-				ssd1306_printf(Font_11x18, "Auto run");
-				ssd1306_SetCursor(0, 35);
-				ssd1306_printf(Font_11x18, "Finish!");
+				if (modeDSP && storageReady)
+				{
+					ssd1306_FillRectangle(0, 15, 127, 26, Black);
+					ssd1306_SetCursor(0, 16);
+					ssd1306_printf(Font_7x10, "Auto run finish");
 				}
 
 				patternTrace = 103;
@@ -1040,33 +1090,14 @@ void loopSystem(void)
 				encTotalN = 0;	// エンコーダ総パルス数クリア
 				stateCrossLine = false;		// クロスライン検出状態クリア
 
+				if (modeDSP) HAL_Delay(AUTO_RUN_LOG_STATUS_DISPLAY_MS);
 				patternTrace = 0;
 				break;
 			}
 		}
 		else
 		{
-			// 手動走行はbin保存完了後にタイムを表示する。
-			bool storageReady = finishBinaryLogStorage();
-			if (modeDSP && storageReady)
-			{
-				ssd1306_FillRectangle(0, 15, 127, 63, Black); // メイン表示空白埋め
-				if (logOverflow || markerOverflow)
-				{
-					// buffer overflow display
-					ssd1306_SetCursor(0, 25);
-					ssd1306_printf(Font_11x18, "buff overflow");
-					ssd1306_SetCursor(0, 45);
-					ssd1306_printf(Font_11x18, "error");
-				}
-				else
-				{
-					ssd1306_SetCursor(0, 25);
-					ssd1306_printf(Font_11x18, "Time");
-					ssd1306_SetCursor(0, 45);
-					ssd1306_printf(Font_11x18, "%6.3f[s]", (float)goalTime / 1000);
-				}
-			}
+			(void)finishBinaryLogStorage();
 		}
 
 		patternTrace = 103;
@@ -1140,34 +1171,11 @@ void emergencyStop(void)
 	} while (!stopMotorHoldComplete(&stopped, &stoppedTick));
 	motorCommandOut(0, 0);
 	
-	if (!ssd1306_IsDMARunning())
+	if (modeDSP && !ssd1306_IsDMARunning())
 	{
 		ssd1306_UpdateScreen_DMA();        // 停止していた画面更新を再開
 	}
 
-	if (initMSD)
-	{
-		if (modeDSP)
-		{
-			ssd1306_FillRectangle(0, 15, 127, 63, Black); // メイン表示空白埋め
-			ssd1306_SetCursor(0, 25);
-			ssd1306_printf(Font_11x18, "log");
-			ssd1306_SetCursor(0, 45);
-			ssd1306_printf(Font_11x18, "Writing");
-		}
-
-		if(modeLOG)
-		{
-			endLog(); // ログ保存終了
-		}
-		else
-		{
-			endTempFile(); // 一時ファイルをクローズ
-		}
-		
-	}
-
-	bool storageReady = finishBinaryLogStorage();
 	if (modeDSP)
 	{
 		ssd1306_FillRectangle(0, 15, 127, 63, Black); // メイン表示空白埋め
@@ -1199,9 +1207,13 @@ void emergencyStop(void)
 		}
 	}
 
-	if (modeDSP && !storageReady) {
-		ssd1306_SetCursor(0, 53);
-		ssd1306_printf(Font_6x8, "BIN storage failed");
+	const bool savingLog = initMSD && modeLOG;
+	if (savingLog) (void)saveRunLog();
+	else if (initMSD) endTempFile();
+
+	bool storageReady = finishBinaryLogStorage();
+	if (modeDSP && !savingLog && !storageReady) {
+		showRunLogStatus("SD Unavailable", "BLE Skipped");
 	}
 	autoStart = 0U;
 	autoStartAnalyze = 0;

@@ -15,6 +15,14 @@ enum { LOG_TRANSFER_OK, LOG_TRANSFER_OPEN, LOG_TRANSFER_HEADER, LOG_TRANSFER_REA
     LOG_TRANSFER_CLOSE, LOG_TRANSFER_TIMEOUT, LOG_TRANSFER_DISCONNECTED, LOG_TRANSFER_LOCK,
     LOG_TRANSFER_BUSY };
 
+// 機体の画面用。PCと共有する転送状態には含めない。
+typedef enum {
+    LOG_TRANSFER_SENDING,
+    LOG_TRANSFER_SENT,
+    LOG_TRANSFER_NO_RECEIVER,
+    LOG_TRANSFER_FAILED
+} LogTransferState;
+
 // PCが書くのはhostSessionとhostAckのみ。frameはFWが最後に公開する。
 typedef struct {
     uint32_t magic[4], version, mailboxBytes, capacity;
@@ -31,5 +39,6 @@ extern volatile LogTransferMailbox logTransferMailbox;
 //====================================//
 // プロトタイプ宣言
 //====================================//
+void logTransferSetStatusCallback(void (*callback)(LogTransferState));
 void logTransferSendSaved(uint16_t number);
 #endif

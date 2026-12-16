@@ -18,6 +18,7 @@ volatile LogTransferMailbox logTransferMailbox = {
 };
 static uint32_t frameCounter;
 static LogTransferColumn columnModel;
+static void (*statusCallback)(LogTransferState);
 _Static_assert(offsetof(LogTransferMailbox, hostSession) == 28U, "PC control offset");
 _Static_assert(offsetof(LogTransferMailbox, data) == 76U, "PC payload offset");
 _Static_assert(sizeof(LogTransferMailbox) == 76U + LOG_TRANSFER_BLOCK_BYTES, "PC mailbox layout");
@@ -25,6 +26,17 @@ _Static_assert(sizeof(LogTransferMailbox) == 76U + LOG_TRANSFER_BLOCK_BYTES, "PC
 //====================================//
 // プロトタイプ宣言
 //====================================//
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 logTransferSetStatusCallback
+// 処理概要     停止後のログ転送状態を通知する関数を登録または解除する
+// 引数         callback: 通知先の関数。NULLで解除
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+void logTransferSetStatusCallback(void (*callback)(LogTransferState))
+{
+    statusCallback = callback;
+}
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 transferPublish
@@ -72,8 +84,12 @@ static uint32_t transferWaitAck(uint32_t session, uint32_t frame)
 void logTransferSendSaved(uint16_t number)
 {
     uint32_t session = logTransferMailbox.hostSession;
-    if (session == 0U) return; // PCが待機していない場合はSDへ触れない。
     if (modeLOG) return;
+    if (session == 0U) {
+        if (statusCallback) statusCallback(LOG_TRANSFER_NO_RECEIVER);
+        return; // PCが待機していない場合はSDへ触れない。
+    }
+    if (statusCallback) statusCallback(LOG_TRANSFER_SENDING);
     logTransferMailbox.frame = 0U;
     __DMB();
     logTransferMailbox.session = session;
@@ -174,4 +190,5 @@ finish:
     } else {
         logTransferMailbox.status = LOG_TRANSFER_IDLE;
     }
+    if (statusCallback) statusCallback(error ? LOG_TRANSFER_FAILED : LOG_TRANSFER_SENT);
 }
