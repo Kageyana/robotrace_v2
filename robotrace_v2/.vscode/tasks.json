@@ -12,12 +12,12 @@
         {
             "label": "BLE: Start debug bridge",
             "type": "process",
-            "command": "${workspaceFolder}/../../STLink_bluetooth/.venv/Scripts/python.exe",
+            "command": "python",
             "args": [
                 "-u",
                 "${workspaceFolder}/../../STLink_bluetooth/bridge.py",
                 "--address",
-                "CE:F2:FF:D4:E1:BE"
+                "D0:CC:F3:C3:59:C9"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -50,10 +50,23 @@
             "detail": "BLE接続とローカル中継の待受が完了してからデバッグを開始します。"
         },
         {
+            "label": "BLE: Pause agent",
+            "type": "process",
+            "command": "python",
+            "args": [
+                "-u",
+                "${workspaceFolder}/../../STLink_bluetooth/robotrace-flash.py",
+                "--pause"
+            ],
+            "problemMatcher": [],
+            "detail": "常駐スクリプトにBLEを手放させます。デバッグ用の中継が終わると自動で再開します。"
+        },
+        {
             "label": "BLE: Prepare debug",
             "dependsOrder": "sequence",
             "dependsOn": [
                 "Build + Flash",
+                "BLE: Pause agent",
                 "BLE: Start debug bridge"
             ],
             "problemMatcher": []
@@ -79,17 +92,16 @@
 		{
 			"type": "process",
 			"label": "BLE: Flash project (SWD)",
-			"command": "${workspaceFolder}/../../STLink_bluetooth/.venv/Scripts/python.exe",
+			"command": "python",
 			"args": [
 				"-u",
-				"${workspaceFolder}/../../STLink_bluetooth/flash-full.py",
+				"${workspaceFolder}/../../STLink_bluetooth/robotrace-flash.py",
 				"${command:cmake.launchTargetPath}"
 			],
 			"options": {
-				"cwd": "${workspaceFolder}"
-			},
+				"cwd": "${workspaceFolder}"			},
 			"problemMatcher": [],
-			"detail": "選択中のELFをBLE経由で書き込み・照合・再起動します。中継は自動起動するため、起動中のbridge.pyは先に終了してください。"
+			"detail": "選択中のELFを常駐スクリプト（robotrace-agent.py）経由でBLE書き込み・照合・再起動します。常駐スクリプトが動いていなければflash-full.pyで直接書き込みます。"
 		},
 		{
 			"label": "Build + Flash",

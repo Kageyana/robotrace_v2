@@ -12,7 +12,7 @@ SWDの共通既定値は100 kHzを維持し、DKは保存済みファイルの�
 
 ```powershell
 cd D:\robotrace\STLink_bluetooth
-.\.venv\Scripts\python.exe .\receive-logs.py `
+python .\receive-logs.py `
     --elf D:\robotrace\robotrace_v2\robotrace_v2\build\Debug\robotrace_v2.elf `
     --output .\received-logs
 ```

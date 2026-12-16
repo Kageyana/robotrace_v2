@@ -9,7 +9,11 @@ AGENTS.mdの許可と静止条件を前提とする。ツール実体は`Get-Com
 
 両経路とも開始要求・autoStart・左右PWM/TIM2比較値・CPU例外/割り込み状態を確認する。異常なIPSR/PRIMASK/Faultをガード除外で通過しない。再起動後の正常値で過去の異常を否定しない。
 
+BLE/SWD経由の検証では、能力照会・PHY/接続設定はOpenOCD起動前に済ませる。DKの自律ログ転送へ渡す場合は`poll off`完了後に開始し、同じ`BleProbe.exchange()`をOpenOCDと並行して呼ばない。DKのEND（解放完了）前に通常DAPを再開しない。中継停止・競合拒否では所有セッションを終了し、タイムアウト命令を再送しない。[BLE命令所有権の事例](../../../../doc/失敗事例/2026-11-23-ble-log-command-ownership.md)
+
 ## 書込み
+
+SWOを使わない静止書込み試験で、CPUが`running`でもSD/IMU初期化が進まない場合は、出力0を確認してPC・PRIMASK・Fault・ITM設定を記録する。`ITM_SendChar()`の待機なら、RAM保全を必要としない場合に限ってITM TER/TCRを無効化してから再起動し、初期化・出力0・Faultなしまで確認する。無効化だけでは既存の待機を抜けないことがある。SWO利用中には適用せず、走行後RAM回収ではリセット前に証拠を保存する。[ITM起動待ちの記録](../../../../doc/失敗事例/2026-11-25-itm-startup-wait-without-swo.md)
 
 1. GDBと所有サーバーを終了してST-Linkを解放する。プローブ列挙・電圧だけでMCU接続成功としない。STM32F446のDevice ID 0x421とCore IDを確認する。
 2. 対象構成ELF・ソース/ビルド情報・SHAを確認して書込む。下記はDebug例。実体パスは発見済みのものへ置き換える。

@@ -18,7 +18,8 @@ BLE用のPythonスクリプトは中継とOpenOCDを自動起動し、デバイ�
 ## 使用する環境
 
 - BLEプローブのチェックアウト: `D:\robotrace\STLink_bluetooth`
-- Python: 同ディレクトリの `.venv/Scripts/python.exe`
+- Python: PATH 上の `python`（Python 3.14）
+- OpenOCD: BLE書き込みとログ受信はユーザー環境変数 `PATH` から検索します。F5デバッグの `serverCwd` は `C:/tools/openocd/bin` を指定しています。別の場所にインストールした場合は `.vscode/launch.json` の `serverCwd` を更新してください。
 - 書き込みスクリプト: 同ディレクトリの `flash-full.py`（既定のストリーム実行）
 - 接続先: スクリプトに設定されているこの機体の既定DK。別のDKへ自動で切り替わりません。
 

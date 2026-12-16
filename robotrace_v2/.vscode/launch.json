@@ -17,7 +17,7 @@
             "deviceCore": "Cortex-M4",
             "svdPath": "${config:STM32VSCodeExtension.cubeCLT.path}/STMicroelectronics_CMSIS_SVD/STM32F446.svd",
             "serverExe": "openocd.exe",
-            "serverCwd": "${workspaceFolder}/../../STLink_bluetooth/.tools/openocd/bin",
+            "serverCwd": "C:/tools/openocd/bin",
             "serverParameters": [
                 "-f",
                 "${workspaceFolder}/../../STLink_bluetooth/robotrace-swd.cfg",
