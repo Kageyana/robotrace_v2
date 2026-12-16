@@ -35,6 +35,18 @@ extern volatile uint32_t isrIrqPendingTicks[ISR_TIMING_MODE_COUNT];
 extern volatile uint16_t isrTimingIdleLoadUs;
 extern volatile IsrTimingStats isrIdleIrqTimingStats;
 extern volatile uint32_t isrIdleIrqPendingTicks;
+// エンコーダ読取の周期間隔が許容範囲から外れた記録だけを固定長で保持する。通常ビルドでは定義しない。
+// 走行後はリセットせず静止状態でデバッガからisrEncoderIntervalEventsとisrEncoderIntervalEventCountを読み出す。
+#define ISR_ENCODER_INTERVAL_EVENT_COUNT 64U // 保持する間隔異常の記録数[個]。古い記録は円環で上書きする。
+#define ISR_ENCODER_INTERVAL_TOLERANCE_PERCENT 10U // 1ms周期に対して許容する間隔変動率[%]。
+typedef struct {
+	uint32_t tick, intervalCycles, readCycles, previousIrqCycles;
+	int16_t pulseL, pulseR;
+	uint16_t timerCount;
+	uint8_t mode, previousIrqPending;
+} IsrEncoderIntervalEvent;
+extern volatile IsrEncoderIntervalEvent isrEncoderIntervalEvents[ISR_ENCODER_INTERVAL_EVENT_COUNT];
+extern volatile uint32_t isrEncoderIntervalEventCount;
 #endif
 //====================================//
 // プロトタイプ宣言

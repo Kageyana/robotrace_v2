@@ -1,4 +1,4 @@
-﻿//====================================//
+//====================================//
 // インクルード
 //====================================//
 #include "timer.h"
@@ -60,6 +60,10 @@ static uint32_t timingPreviousCounter;
 static uint32_t timingIrqStart, timingIrqMode;
 static bool timingIrqRunning;
 static bool timingIrqIdleTest;
+volatile IsrEncoderIntervalEvent isrEncoderIntervalEvents[ISR_ENCODER_INTERVAL_EVENT_COUNT] = {0};
+volatile uint32_t isrEncoderIntervalEventCount = 0U;
+static uint32_t encoderPreviousCycle, encoderPreviousMode, timingPreviousIrqCycles;
+static bool encoderPreviousValid, timingPreviousIrqPending;
 _Static_assert(BOOST_NONE == 0 && BOOST_DISTANCE == 2 &&
 	BOOST_SHORTCUT == 3 && BOOST_PATH_REPLAY == 4 && BOOST_PATH_CURVE == 5 &&
 	BOOST_SHORTCUT_CURVE == 6 && ISR_TIMING_MODE_COUNT == BOOST_SHORTCUT_CURVE + 1U,
@@ -89,6 +93,8 @@ static void recordTimingStats(volatile IsrTimingStats *stats, uint32_t cycles)
 void timerTimingResetClock(void)
 {
 	timingPreviousCounter = getCycleCounter();
+	// 時計の基準を揃えた直後は前回のエンコーダ読取を持たない。
+	encoderPreviousValid = false;
 }
 /////////////////////////////////////////////////////////////////////
 // モジュール名 timerTimingIrqBegin
@@ -123,9 +129,45 @@ void timerTimingIrqEnd(void)
 	}
 	if (!timingIrqRunning) return;
 	const bool pending = (htim6.Instance->SR & TIM_FLAG_UPDATE) != 0U;
+	timingPreviousIrqCycles = end - timingIrqStart;
+	timingPreviousIrqPending = pending;
 	recordTimingStats(&isrIrqTimingStats[timingIrqMode], end - timingIrqStart);
 	if (pending && isrIrqPendingTicks[timingIrqMode] < UINT32_MAX)
 		++isrIrqPendingTicks[timingIrqMode];
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 recordEncoderInterval
+// 処理概要     エンコーダ読取の開始間隔が1ms周期の許容範囲から外れた周期だけ記録する。
+//              TIM6遅延源と読取間隔の変動を実機で切り分ける計測専用で、通常ビルドでは使わない
+// 引数         start: 読取直前のDWTサイクル数, readCycles: getEncoder処理のサイクル数,
+//              timerCount: 読取直前のTIM6カウンタ[CNT], mode: IRQ入口の走行モード番号,
+//              running: 走行中ならtrue
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+static void recordEncoderInterval(uint32_t start, uint32_t readCycles, uint16_t timerCount,
+	uint32_t mode, bool running)
+{
+	if (!running || mode >= ISR_TIMING_MODE_COUNT || !isSupportedRunMode((uint8_t)mode))
+	{ encoderPreviousValid = false; return; }
+	const uint32_t period = SystemCoreClock / 1000U;
+	const uint32_t tolerance = period * ISR_ENCODER_INTERVAL_TOLERANCE_PERCENT / 100U;
+	const uint32_t interval = start - encoderPreviousCycle;
+	if (encoderPreviousValid && mode == encoderPreviousMode &&
+		(interval < period - tolerance || interval > period + tolerance) &&
+		isrEncoderIntervalEventCount < UINT32_MAX)
+	{
+		const uint32_t index = isrEncoderIntervalEventCount % ISR_ENCODER_INTERVAL_EVENT_COUNT;
+		isrEncoderIntervalEvents[index] = (IsrEncoderIntervalEvent){
+			.tick = cntRun, .intervalCycles = interval, .readCycles = readCycles,
+			.previousIrqCycles = timingPreviousIrqCycles, .pulseL = encCurrentL, .pulseR = encCurrentR,
+			.timerCount = timerCount, .mode = (uint8_t)mode,
+			.previousIrqPending = timingPreviousIrqPending ? 1U : 0U
+		};
+		isrEncoderIntervalEventCount++;
+	}
+	encoderPreviousCycle = start;
+	encoderPreviousMode = mode;
+	encoderPreviousValid = true;
 }
 /////////////////////////////////////////////////////////////////////
 // モジュール名 timerTimingIdleLoad
@@ -187,7 +229,16 @@ void Interrupt1ms(void)
 	updateBatteryVoltage();
 
 	// Encoder
+	// 計測版はgetEncoderの直前と直後にだけDWTとTIM6カウンタを読む。通常ビルドの値・順序は変更しない。
+#if defined(ROBOTRACE_ISR_TIMING) && ROBOTRACE_ISR_TIMING
+	const uint32_t encoderStart = getCycleCounter();
+	const uint16_t encoderTimerCount = (uint16_t)htim6.Instance->CNT;
+#endif
 	getEncoder();
+#if defined(ROBOTRACE_ISR_TIMING) && ROBOTRACE_ISR_TIMING
+	const uint32_t encoderEnd = getCycleCounter();
+	recordEncoderInterval(encoderStart, encoderEnd - encoderStart, encoderTimerCount, isrTimingMode, isrTimingRunning);
+#endif
 	setEncoderVal();
 	encPulse5ms += encCurrentN; // 5ms間のエンコーダパルスを累積
 
