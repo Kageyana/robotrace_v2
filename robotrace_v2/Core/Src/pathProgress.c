@@ -12,20 +12,29 @@ typedef struct { float x, y, distance; uint32_t tick; } ProgressSample;
 typedef struct { float x, y; uint16_t index; } ProgressPoint;
 typedef struct { float along, lateral, rotation, mse, information; bool valid, evaluated; } ProgressFit;
 typedef struct { float x, y, rotation; } ProgressTransform;
+typedef struct { float h[3][3], g[3], sum, maximum; uint16_t next; bool active; } ProgressScan;
+// 1回の反復を複数周期へ分けるため、履歴点の累計と次点indexを状態として保持する。
+typedef enum
+{
+    PROGRESS_ITERATION_PARTIAL = 0, // 履歴点の一部だけ処理し、反復検査は未実施
+    PROGRESS_ITERATION_COMPLETE,    // 全履歴点を処理し、反復検査とパラメータ更新を完了
+    PROGRESS_ITERATION_FAILED       // 欠測・特異形状・範囲外で候補を中断
+} ProgressIterationResult;
 static struct
 {
     ProgressSample history[PATH_PROGRESS_HISTORY_COUNT];
     ProgressPoint points[PATH_PROGRESS_HISTORY_COUNT];
     ProgressFit fits[3];
     ProgressFit working;
+    ProgressScan scan;
     ProgressTransform candidate, goal;
     float odomX, odomY, odomHeading, distance;
     float anchorX, anchorY, anchorOdomX, anchorOdomY, anchorOdomHeading, anchorHeading;
     float tx, ty, nx, ny;
-    uint32_t tick, lastEvaluation, lastObservation, candidateTick, goalTick;
-    uint16_t used, head, invalidMs;
+    uint32_t tick, lastEvaluation, lastObservation, lastWindowTick, candidateTick, goalTick;
+    uint16_t used, head, invalidMs, windowCount;
     uint8_t seed, iteration;
-    bool solving, candidateValid, goalValid;
+    bool solving, candidateValid, goalValid, predictionValid;
     PathProgressDiagnostics diagnostics;
 } progress;
 PathProgressLog pathProgressLog;
@@ -33,6 +42,8 @@ PathProgressLog pathProgressLog;
 //====================================//
 // プロトタイプ宣言
 //====================================//
+static void progressScanReset(void);
+static void progressCancel(void);
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 progressSetReason
@@ -68,6 +79,33 @@ static void progressClearHistory(void)
     progress.used = progress.head = 0U;
     progress.solving = progress.candidateValid = progress.goalValid = false;
     progress.diagnostics.matchValid = 0U;
+    progressScanReset();
+    progress.lastWindowTick = 0U;
+    progress.windowCount = 0U;
+}
+
+///////////////////////////////////////////////////////////////////
+// モジュール名 progressCancel
+// 処理概要     進行中の照合と未適用の補正先だけを取り消し、観測履歴は保持する
+// 引数         なし
+// 戻り値       なし
+///////////////////////////////////////////////////////////////////
+static void progressCancel(void)
+{
+    progress.solving = progress.candidateValid = progress.goalValid = false;
+    progress.diagnostics.matchValid = 0U;
+    progressScanReset();
+}
+
+///////////////////////////////////////////////////////////////////
+// モジュール名 progressScanReset
+// 処理概要     反復の途中累計を捨て、次処理を窓の先頭履歴点から始める
+// 引数         なし
+// 戻り値       なし
+///////////////////////////////////////////////////////////////////
+static void progressScanReset(void)
+{
+    memset(&progress.scan, 0, sizeof(progress.scan));
 }
 
 /////////////////////////////////////////////////////////////////////
@@ -93,9 +131,11 @@ void pathProgressPredict1ms(float distanceMm, float gyroRadPerSec)
 {
     progress.tick++;
     if (progress.diagnostics.matchAge_ms < UINT16_MAX) progress.diagnostics.matchAge_ms++;
-    if (!isfinite(distanceMm) || !isfinite(gyroRadPerSec) || distanceMm < 0.0f)
+    progress.predictionValid = isfinite(distanceMm) && isfinite(gyroRadPerSec) && distanceMm >= 0.0f;
+    if (!progress.predictionValid)
     {
         progressClearHistory();
+        // 非有限の移動量は、同じ周期の履歴登録と照合開始も禁止する。
         return;
     }
     progress.odomHeading = progressWrap(progress.odomHeading + gyroRadPerSec * 0.001f);
@@ -145,33 +185,49 @@ static bool progressInverse(float h[3][3], float inverse[3][3])
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 progressStart
-// 処理概要     観測履歴を固定コピーし、3候補の照合を開始する
+// 処理概要     最新側から有効年齢で窓の実点数を決め、窓だけ固定コピーして3候補を開始する
 // 引数         input: 最新の補正済み位置, arc: 経路弧長[mm], flags: 保護域,
 //              count: 経路点数, blocked: 使用禁止フラグ
-// 戻り値       true: 開始 false: 履歴不足または保護域
+// 戻り値       true: 開始 false: 窓不足・同一窓の再評価・弧長不足・保護域
 /////////////////////////////////////////////////////////////////////
 static bool progressStart(const PathProgressInput *input, const uint16_t *arc,
     const uint8_t *flags, uint16_t count, uint8_t blocked)
 {
-    if (progress.used < PATH_PROGRESS_HISTORY_COUNT) return false;
-    ProgressSample *oldest = &progress.history[progress.head];
-    if (progress.distance - oldest->distance < PATH_PROGRESS_MIN_SPAN_MM ||
-        progress.tick - oldest->tick > PATH_PROGRESS_HISTORY_MAX_MS) return false;
+    uint16_t newest = (uint16_t)((progress.head + PATH_PROGRESS_HISTORY_COUNT - 1U) % PATH_PROGRESS_HISTORY_COUNT);
+    if (progress.used < PATH_PROGRESS_MIN_POINTS) return false;
+    // 新しい標本を含まない窓は再評価しない。
+    if (progress.history[newest].tick == progress.lastWindowTick) return false;
+    // 最新側から遡り、有効年齢で窓に含める点数を決める。
+    uint16_t length = 0U;
+    for (uint16_t back = 0U; back < progress.used; back++)
+    {
+        const ProgressSample *sample = &progress.history[
+            (uint16_t)((newest + PATH_PROGRESS_HISTORY_COUNT - back) % PATH_PROGRESS_HISTORY_COUNT)];
+        if (back != 0U && progress.tick - sample->tick > PATH_PROGRESS_HISTORY_MAX_MS) break;
+        length = (uint16_t)(back + 1U);
+    }
+    if (length < PATH_PROGRESS_MIN_POINTS) return false;
+    uint16_t start = (uint16_t)((newest + PATH_PROGRESS_HISTORY_COUNT + 1U - length) % PATH_PROGRESS_HISTORY_COUNT);
+    const ProgressSample *oldest = &progress.history[start];
+    if (progress.distance - oldest->distance < PATH_PROGRESS_MIN_SPAN_MM) return false;
     float angle = progressWrap(input->heading_rad - progress.odomHeading);
     float sine = sinf(angle), cosine = cosf(angle);
-    for (uint16_t k = 0U; k < PATH_PROGRESS_HISTORY_COUNT; k++)
+    for (uint16_t k = 0U; k < length; k++)
     {
-        const ProgressSample *sample = &progress.history[(progress.head + k) % PATH_PROGRESS_HISTORY_COUNT];
+        const ProgressSample *sample = &progress.history[(uint16_t)((start + k) % PATH_PROGRESS_HISTORY_COUNT)];
         float arcAtSample = (float)arc[input->nearest] - (progress.distance - sample->distance);
         if (arcAtSample < 0.0f) return false;
         uint16_t index = progressArcIndex(arc, count, arcAtSample);
         float x = sample->x - progress.odomX, y = sample->y - progress.odomY;
         progress.points[k] = (ProgressPoint){cosine * x + sine * y, -sine * x + cosine * y, index};
     }
+    // 窓最古点の探索下端から、最新nearestの探索幅と線分末端までを保護域として検査する。
     uint16_t begin = progress.points[0].index;
     begin = begin > PATH_PROGRESS_SEARCH_POINTS ? (uint16_t)(begin - PATH_PROGRESS_SEARCH_POINTS) : 0U;
-    uint16_t end = (uint16_t)fminf((float)(count - 1U), (float)input->nearest + PATH_PROGRESS_SEARCH_POINTS);
+    uint16_t end = (uint16_t)fminf((float)(count - 1U), (float)input->nearest + PATH_PROGRESS_SEARCH_POINTS + 1U);
     for (uint16_t k = begin; k <= end; k++) if ((flags[k] & blocked) != 0U) return false;
+    progress.windowCount = length;
+    progress.lastWindowTick = progress.history[newest].tick;
     progress.anchorX = input->poseX_mm; progress.anchorY = input->poseY_mm;
     progress.anchorHeading = input->heading_rad;
     progress.anchorOdomX = progress.odomX; progress.anchorOdomY = progress.odomY;
@@ -181,30 +237,37 @@ static bool progressStart(const PathProgressInput *input, const uint16_t *arc,
     memset(progress.fits, 0, sizeof(progress.fits));
     progress.seed = progress.iteration = 0U;
     progress.working = (ProgressFit){.along = -PATH_PROGRESS_SEED_MM};
+    progressScanReset();
     progress.solving = true;
     progressSetReason(PATH_PROGRESS_MATCHING);
-    progress.lastEvaluation = progress.tick;
     return true;
 }
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 progressIterate
-// 処理概要     前後・横・方位の同時照合を1反復だけ実行する
+// 処理概要     前後・横・方位の同時照合を、各1msに最大10履歴点へ分けて1反復ずつ進める
 // 引数         white: 白線地図, flags: 保護域, count: 地図点数, blocked: 禁止フラグ
-// 戻り値       true: 反復成功 false: 欠測・特異形状・範囲外
+// 戻り値       PARTIAL: 反復の一部だけ処理 / COMPLETE: 全履歴点の反復検査と更新完了 / FAILED: 欠測・特異形状・範囲外
 /////////////////////////////////////////////////////////////////////
-static bool progressIterate(const PathWhitePoint *white, const uint8_t *flags,
+static ProgressIterationResult progressIterate(const PathWhitePoint *white, const uint8_t *flags,
     uint16_t count, uint8_t blocked)
 {
     ProgressFit *fit = &progress.working;
-    fit->evaluated = false;
+    ProgressScan *scan = &progress.scan;
+    // 反復の途中累計を復元し、新しい反復と候補は未使用の累計から始める。
+    if (!scan->active)
+    {
+        progressScanReset();
+        fit->evaluated = false;
+        scan->active = true;
+    }
     float angle = fit->rotation / PATH_PROGRESS_ROTATION_SCALE_MM;
     float sine = sinf(angle), cosine = cosf(angle);
-    float h[3][3] = {{0}}, g[3] = {0}, inverse[3][3];
-    float sum = 0.0f, maximum = 0.0f;
-    for (uint16_t k = 0U; k < PATH_PROGRESS_HISTORY_COUNT; k++)
+    uint16_t limit = (uint16_t)(scan->next + PATH_PROGRESS_POINTS_PER_STEP);
+    if (limit > progress.windowCount) limit = progress.windowCount;
+    for (; scan->next < limit; scan->next++)
     {
-        const ProgressPoint *point = &progress.points[k];
+        const ProgressPoint *point = &progress.points[scan->next];
         float rx = cosine * point->x + sine * point->y;
         float ry = -sine * point->x + cosine * point->y;
         float x = progress.anchorX + rx + fit->along * progress.tx + fit->lateral * progress.nx;
@@ -231,39 +294,44 @@ static bool progressIterate(const PathWhitePoint *white, const uint8_t *flags,
             }
         }
         if (!isfinite(best) || best > PATH_PROGRESS_INITIAL_RESIDUAL_MM * PATH_PROGRESS_INITIAL_RESIDUAL_MM)
-        { progressSetReason(PATH_PROGRESS_MAP_GAP); return false; }
+        { progressSetReason(PATH_PROGRESS_MAP_GAP); scan->active = false; return PROGRESS_ITERATION_FAILED; }
         float jacobian[3] = {normalX * progress.tx + normalY * progress.ty,
             normalX * progress.nx + normalY * progress.ny,
             (normalX * ry - normalY * rx) / PATH_PROGRESS_ROTATION_SCALE_MM};
         for (uint8_t i = 0U; i < 3U; i++)
         {
-            g[i] += jacobian[i] * residual;
-            for (uint8_t j = 0U; j < 3U; j++) h[i][j] += jacobian[i] * jacobian[j];
+            scan->g[i] += jacobian[i] * residual;
+            for (uint8_t j = 0U; j < 3U; j++) scan->h[i][j] += jacobian[i] * jacobian[j];
         }
-        sum += residual * residual;
-        maximum = fmaxf(maximum, fabsf(residual));
+        scan->sum += residual * residual;
+        scan->maximum = fmaxf(scan->maximum, fabsf(residual));
     }
-    fit->mse = sum / PATH_PROGRESS_HISTORY_COUNT;
+    // 履歴点の一部だけを処理した周期は、反復の情報量検査と更新を行わない。
+    if (scan->next < progress.windowCount) return PROGRESS_ITERATION_PARTIAL;
+    scan->active = false;
+    float inverse[3][3];
+    fit->mse = scan->sum / (float)progress.windowCount;
     fit->information = 0.0f;
     fit->evaluated = true;
-    if (!progressInverse(h, inverse)) { progressSetReason(PATH_PROGRESS_UNOBSERVABLE); return false; }
+    if (!progressInverse(scan->h, inverse)) { progressSetReason(PATH_PROGRESS_UNOBSERVABLE); return PROGRESS_ITERATION_FAILED; }
     fit->information = 1.0f / inverse[0][0];
-    if (fit->information < PATH_PROGRESS_INFORMATION_MIN) { progressSetReason(PATH_PROGRESS_UNOBSERVABLE); return false; }
+    if (fit->information < PATH_PROGRESS_INFORMATION_MIN) { progressSetReason(PATH_PROGRESS_UNOBSERVABLE); return PROGRESS_ITERATION_FAILED; }
     if (progress.iteration == PATH_PROGRESS_ITERATIONS - 1U)
     {
-        fit->valid = fit->mse <= PATH_PROGRESS_RMS_MAX_MM * PATH_PROGRESS_RMS_MAX_MM && maximum <= PATH_PROGRESS_RESIDUAL_MAX_MM;
+        fit->valid = fit->mse <= PATH_PROGRESS_RMS_MAX_MM * PATH_PROGRESS_RMS_MAX_MM &&
+            scan->maximum <= PATH_PROGRESS_RESIDUAL_MAX_MM;
         if (!fit->valid) progressSetReason(PATH_PROGRESS_RESIDUAL);
-        return fit->valid;
+        return fit->valid ? PROGRESS_ITERATION_COMPLETE : PROGRESS_ITERATION_FAILED;
     }
     float delta[3] = {0};
     fit->evaluated = false;
-    for (uint8_t i = 0U; i < 3U; i++) for (uint8_t j = 0U; j < 3U; j++) delta[i] -= inverse[i][j] * g[j];
+    for (uint8_t i = 0U; i < 3U; i++) for (uint8_t j = 0U; j < 3U; j++) delta[i] -= inverse[i][j] * scan->g[j];
     fit->along += delta[0]; fit->lateral += delta[1]; fit->rotation += delta[2];
     if (!isfinite(fit->along) || !isfinite(fit->lateral) || !isfinite(fit->rotation) ||
         fabsf(fit->along) >= PATH_PROGRESS_MAX_ALONG_MM || fabsf(fit->lateral) > PATH_PROGRESS_MAX_LATERAL_MM ||
         fabsf(fit->rotation) > PATH_PROGRESS_MAX_HEADING_RAD * PATH_PROGRESS_ROTATION_SCALE_MM)
-    { progressSetReason(PATH_PROGRESS_RESIDUAL); return false; }
-    return true;
+    { progressSetReason(PATH_PROGRESS_RESIDUAL); return PROGRESS_ITERATION_FAILED; }
+    return PROGRESS_ITERATION_COMPLETE;
 }
 
 /////////////////////////////////////////////////////////////////////
@@ -323,7 +391,8 @@ static void progressFinish(const PathProgressInput *input)
     progress.diagnostics.lastRms_mm = sqrtf(fit.mse);
     progress.diagnostics.lastInformation = fit.information;
     progress.diagnostics.matchValid = 1U;
-    if (progress.candidateValid && progress.tick - progress.candidateTick <= PATH_PROGRESS_GOAL_MAX_MS)
+    // 受理した補正先と同じ寿命で候補も扱うが、2回確認の待ち受けは100msまでとする。
+    if (progress.candidateValid && progress.tick - progress.candidateTick <= PATH_PROGRESS_CANDIDATE_MAX_MS)
     {
         float oldX, oldY, newX, newY;
         progressTransformPoint(progress.candidate, progress.odomX, progress.odomY, &oldX, &oldY);
@@ -350,7 +419,7 @@ rejected:
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 progressStep1ms
-// 処理概要     観測の保持と有界反復を行い、経路接線方向だけの補正候補を返す
+// 処理概要     観測の保持と分割反復を行い、経路接線方向だけの補正候補を返す
 // 引数         input: 位置・新鮮な白線観測, white: 白線地図, arcMm: 弧長[mm],
 //              flags: 保護域, count: 地図点数, blockedFlags: 照合禁止フラグ
 // 戻り値       前後方向の補正候補[mm/1ms]。位置へ適用した量は別途記録する。
@@ -358,20 +427,24 @@ rejected:
 static float progressStep1ms(const PathProgressInput *input, const PathWhitePoint *white,
     const uint16_t *arcMm, const uint8_t *flags, uint16_t count, uint8_t blockedFlags)
 {
+    // 設定0・対応無効・退避・保護域・非有限入力は履歴を破棄して停止する。
     if (input == NULL || white == NULL || arcMm == NULL || flags == NULL || count < 2U || input->nearest >= count ||
-        !input->enabled || !isfinite(input->poseX_mm) || !isfinite(input->poseY_mm) ||
-        !isfinite(input->heading_rad) || !isfinite(input->tangent_rad) || (flags[input->nearest] & blockedFlags) != 0U)
+        !input->enabled || (flags[input->nearest] & blockedFlags) != 0U ||
+        !isfinite(input->poseX_mm) || !isfinite(input->poseY_mm) || !isfinite(input->heading_rad) ||
+        !isfinite(input->tangent_rad) || !progress.predictionValid)
     { progressClearHistory(); progressSetReason(PATH_PROGRESS_DISABLED); return 0.0f; }
-    if (!input->lineValid || !isfinite(input->lateral_mm) || !isfinite(input->forward_mm))
+    // 白線観測の有効性を1回だけ評価し、白線無効の継続時間を先に更新する。
+    const bool lineUsable = input->lineValid && isfinite(input->lateral_mm) && isfinite(input->forward_mm);
+    if (lineUsable) progress.invalidMs = 0U;
+    else if (progress.invalidMs < PATH_PROGRESS_INVALID_CLEAR_MS) progress.invalidMs++;
+    // 白線欠測中は照合と適用を止め、欠測が10ms続いた時点で履歴も破棄する。
+    if (!lineUsable)
     {
-        progress.goalValid = progress.candidateValid = progress.solving = false;
-        progress.diagnostics.matchValid = 0U;
-        if (progress.invalidMs < PATH_PROGRESS_INVALID_CLEAR_MS) progress.invalidMs++;
+        progressCancel();
         if (progress.invalidMs >= PATH_PROGRESS_INVALID_CLEAR_MS) progressClearHistory();
         progressSetReason(PATH_PROGRESS_NO_LINE);
         return 0.0f;
     }
-    progress.invalidMs = 0U;
     if (input->observationId != progress.lastObservation)
     {
         progress.lastObservation = input->observationId;
@@ -389,20 +462,30 @@ static float progressStep1ms(const PathProgressInput *input, const PathWhitePoin
     }
     if (!progress.solving && progress.tick - progress.lastEvaluation >= PATH_PROGRESS_EVALUATE_MS)
     {
+        // 開始できなくても30ms間隔を維持するため、試みた時点で更新する。
+        progress.lastEvaluation = progress.tick;
         if (!progressStart(input, arcMm, flags, count, blockedFlags))
         { progressSetReason(PATH_PROGRESS_COLLECTING); progress.goalValid = false; }
     }
     if (progress.solving)
     {
         progressSetReason(PATH_PROGRESS_MATCHING);
-        bool valid = progressIterate(white, flags, count, blockedFlags);
-        progress.iteration++;
-        if (!valid || progress.iteration >= PATH_PROGRESS_ITERATIONS)
+        ProgressIterationResult result = progressIterate(white, flags, count, blockedFlags);
+        // 部分反復は反復数へ数えず、累計を次の周期へ引き渡す。
+        if (result != PROGRESS_ITERATION_PARTIAL)
         {
-            progress.fits[progress.seed] = progress.working;
-            progress.seed++; progress.iteration = 0U;
-            if (progress.seed >= 3U) progressFinish(input);
-            else progress.working = (ProgressFit){.along = progress.seed == 1U ? 0.0f : PATH_PROGRESS_SEED_MM};
+            progress.iteration++;
+            if (result == PROGRESS_ITERATION_FAILED || progress.iteration >= PATH_PROGRESS_ITERATIONS)
+            {
+                progress.fits[progress.seed] = progress.working;
+                progress.seed++; progress.iteration = 0U;
+                if (progress.seed >= 3U) progressFinish(input);
+                else
+                {
+                    progress.working = (ProgressFit){.along = progress.seed == 1U ? 0.0f : PATH_PROGRESS_SEED_MM};
+                    progressScanReset();
+                }
+            }
         }
     }
     if (!progress.goalValid || progress.tick - progress.goalTick > PATH_PROGRESS_GOAL_MAX_MS) return 0.0f;

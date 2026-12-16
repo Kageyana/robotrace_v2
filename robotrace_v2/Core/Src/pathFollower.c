@@ -1830,7 +1830,7 @@ void pathFollowerUpdateTarget1ms(void)
 		.lateral_mm = observation.lateral_mm, .forward_mm = observation.forward_mm,
 		.observationId = lineSensorUpdateCount, .nearest = nearest,
 		.enabled = activeSettings->lineAlpha_x1000 > 0U && associationValid &&
-			!corridorLineCorrectionBlocked && slipV2.result.flags == 0U &&
+			!corridorLineCorrectionBlocked &&
 			(followerState == PATH_STATE_TRACKING || followerState == PATH_STATE_CAUTION),
 		.lineValid = currentLineValid && freshLine
 	};

@@ -12,10 +12,12 @@
 // 調整パラメータ
 //====================================//
 #define PATH_PROGRESS_HISTORY_COUNT 20U // 距離標本の保持上限[個]。静的RAMのみ使用する。
-#define PATH_PROGRESS_SAMPLE_MM 15.0f // 別の新鮮な観測を保持する最小移動量[mm]。
-#define PATH_PROGRESS_MIN_SPAN_MM 220.0f // 形状照合に必要な履歴の最小移動量[mm]。
-#define PATH_PROGRESS_HISTORY_MAX_MS 400U // 最古の観測を許可する時間[ms]。
-#define PATH_PROGRESS_EVALUATE_MS 20U // 照合開始の最小間隔[ms]。1回の反復だけを各1msへ分割する。
+#define PATH_PROGRESS_SAMPLE_MM 22.0f // 別の新鮮な観測を保持する最小移動量[mm]。
+#define PATH_PROGRESS_MIN_POINTS 16U // 形状照合に必要な実履歴点の下限[個]。保持上限まで待たない。
+#define PATH_PROGRESS_MIN_SPAN_MM 330.0f // 形状照合に必要な履歴窓の最小移動量[mm]。
+#define PATH_PROGRESS_HISTORY_MAX_MS 550U // 最古の観測を許可する時間[ms]。窓の実点数を基準にする。
+#define PATH_PROGRESS_POINTS_PER_STEP 10U // 各1msで処理する履歴点の上限[個]。反復を複数周期へ分割する。
+#define PATH_PROGRESS_EVALUATE_MS 30U // 照合開始の最小間隔[ms]。新しい標本を含む窓だけを開始する。
 #define PATH_PROGRESS_ITERATIONS 4U // 1候補あたりの最小二乗反復上限[回]。
 #define PATH_PROGRESS_SEARCH_POINTS 5U // 各履歴の予測位相から白線線分を探す前後幅[経路点]。
 #define PATH_PROGRESS_SEED_MM 30.0f // 3候補を開始する前後変位[mm]。中央候補も評価する。
@@ -32,6 +34,7 @@
 #define PATH_PROGRESS_CONFIRM_MM 6.0f // 別時点で行った連続照合の補正先の許容差[mm]。重なる履歴を独立観測とは数えない。
 #define PATH_PROGRESS_CONFIRM_HEADING_RAD 0.03490659f // 連続照合の方位差上限[rad]（2deg）。
 #define PATH_PROGRESS_GOAL_MAX_MS 60U // 受理した補正先を使用できる時間[ms]。
+#define PATH_PROGRESS_CANDIDATE_MAX_MS 100U // 2回確認で次の照合を待ち受けできる時間[ms]。超過時は確認をやり直す。
 #define PATH_PROGRESS_STEP_MAX_MM 0.1f // 1msあたり前後位置補正上限[mm]。白線補正全体の0.2mm上限も守る。
 #define PATH_PROGRESS_DEADBAND_MM 2.0f // 地図の整数丸め等による微小な前後補正を保留する幅[mm]。
 #define PATH_PROGRESS_INVALID_CLEAR_MS 10U // 有効な白線観測なしで履歴を破棄する時間[ms]。
@@ -39,7 +42,7 @@
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
-#define PATH_PROGRESS_POLICY_VERSION 1U
+#define PATH_PROGRESS_POLICY_VERSION 3U
 
 typedef enum
 {
