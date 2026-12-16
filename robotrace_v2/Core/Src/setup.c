@@ -7,6 +7,7 @@
 #include "control.h"
 #include "motor.h"
 #include "pathFollower.h"
+#include <inttypes.h>
 #include <stdint.h>
 //====================================//
 // グローバル変数の宣言、定義
@@ -268,25 +269,21 @@ static void test_motor(void)
 	if (pattern.sensors != pattern.beforeSensors)
 	{
 		// 切替時に実行
-		init_sensor_test("Motor", Font_6x8, 47); // 画面クリアとタイトル表示
+		init_sensor_test("Motor", Font_6x8, 0);
+		ssd1306_SetCursor(18, 30);
+		ssd1306_printf(Font_6x8, "Enc[pulse]");
+		ssd1306_SetCursor(90, 30);
+		ssd1306_printf(Font_6x8, "Cur[A]");
 		testFlags.motor_test = 0;
 	}
-	// Duty表示
-	ssd1306_SetCursor(35, 30);
+	ssd1306_SetCursor(72, 16);
 	ssd1306_printf(Font_6x8, "Duty:%4d", motorTestPwm);
 
-	// Left
+	// 左右の累積パルス数と電流を1輪ずつ表示する。
 	ssd1306_SetCursor(0, 42);
-	ssd1306_printf(Font_6x8, "enc:%5.0f", encTotalL / PULSE_MILLIMETER); // Encoder
+	ssd1306_printf(Font_6x8, "L:%11" PRId32 " %7.2f", encTotalL, motorCurrentL);
 	ssd1306_SetCursor(0, 52);
-	ssd1306_printf(Font_6x8, "Cur:%5.2f", motorCurrentL); // Current
-
-	// // Right
-	ssd1306_SetCursor(70, 42);
-	ssd1306_printf(Font_6x8, "enc:%5.0f", encTotalR / PULSE_MILLIMETER); // Encoder
-	ssd1306_SetCursor(70, 52);
-	// ssd1306_printf(Font_6x8, "Cur:%f", motorCurrentR); // Current
-	ssd1306_printf(Font_6x8, "Cur:%5.2f", motorCurrentR); // Current
+	ssd1306_printf(Font_6x8, "R:%11" PRId32 " %7.2f", encTotalR, motorCurrentR);
 
 	dataTuningUD(&motorTestPwm, 100, -500, 500); // PWM値を調整
 	data_select(&testFlags.motor_test, SW_PUSH); // モータテストの開始/停止
