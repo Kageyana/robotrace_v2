@@ -2,6 +2,7 @@
 // インクルード
 //====================================//
 #include "lineSensor.h"
+#include "main.h"
 #include "IMU.h"
 #include "fatfs.h"
 #include <stdbool.h>
@@ -87,7 +88,7 @@ static bool lineSensorWindowValid(void)
 	const uint32_t now = __HAL_TIM_GET_COUNTER(&htim3);
 	const uint32_t compare = __HAL_TIM_GET_COMPARE(&htim3, LS_CHANNEL);
 	const uint32_t end = requestedPhase ? compare : __HAL_TIM_GET_AUTORELOAD(&htim3) + 1U;
-	const uint32_t margin = LS_ADC_SCAN_MARGIN_US * TIMER_TICK / (PSC + 1U);
+	const uint32_t margin = LS_ADC_SCAN_MARGIN_US * TIMER_TICK / (LS_TIMER.Init.Prescaler + 1U);
 	// 境界フラグで一周遅れの要求も棄却する。HALはCC1を更新イベントより先に処理する。
 	return lineSensorPower && ((htim3.Instance->SR & (TIM_FLAG_UPDATE | TIM_FLAG_CC3)) == 0U)
 		&& ((now < compare) == requestedPhase) && now >= requestedTick
@@ -299,8 +300,8 @@ void lineSensorPhaseChanged(bool phase)
 	powerMarkerSensors(lineSensorState);
 	if (!lineSensorPower) return;
 	const uint32_t end = phase ? compare : __HAL_TIM_GET_AUTORELOAD(&htim3) + 1U;
-	const uint32_t target = now + LS_ADC_SETTLE_US * TIMER_TICK / (PSC + 1U);
-	const uint32_t margin = LS_ADC_SCAN_MARGIN_US * TIMER_TICK / (PSC + 1U);
+	const uint32_t target = now + LS_ADC_SETTLE_US * TIMER_TICK / (LS_TIMER.Init.Prescaler + 1U);
+	const uint32_t margin = LS_ADC_SCAN_MARGIN_US * TIMER_TICK / (LS_TIMER.Init.Prescaler + 1U);
 	if (lineSensorState != phase || target + margin >= end)
 	{
 		skipLineSensorAcquisition();

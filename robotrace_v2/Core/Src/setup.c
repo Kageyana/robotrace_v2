@@ -2,6 +2,7 @@
 // インクルード
 //====================================//
 #include "setup.h"
+#include "main.h"
 #include "analysisDisplay.h"
 #include "battery.h"
 #include "control.h"

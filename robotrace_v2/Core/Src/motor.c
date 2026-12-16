@@ -2,6 +2,7 @@
 // インクルード
 //====================================//
 #include "motor.h"
+#include "main.h"
 #include "battery.h"
 #include <stdint.h>
 #include <stdlib.h>

@@ -8,7 +8,6 @@
 #include "pathObservation.h"
 #include "pathFusion.h"
 #include "pathProgress.h"
-#include "main.h"
 #include <stdbool.h>
 #include <stdint.h>
 

@@ -3,7 +3,7 @@
 //====================================//
 // インクルード
 //====================================//
-#include "main.h"
+#include <stdbool.h>
 #include "autoRun.h"
 #include <stdint.h>
 #include <stddef.h>

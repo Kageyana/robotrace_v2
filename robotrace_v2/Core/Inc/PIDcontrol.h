@@ -3,7 +3,6 @@
 //====================================//
 // インクルード
 //====================================//
-#include "main.h"
 #include "control.h"
 #include <math.h>
 #include <stdint.h>

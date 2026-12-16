@@ -2,6 +2,7 @@
 // インクルード
 //====================================//
 #include "markerSensor.h"
+#include "main.h"
 #include "control.h"
 #include "courseAnalysis.h"
 #include "encoder.h"

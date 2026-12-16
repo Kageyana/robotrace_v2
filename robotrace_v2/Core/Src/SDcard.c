@@ -2,6 +2,7 @@
 // インクルード
 //====================================//
 #include "SDcard.h"
+#include "main.h"
 #include "logStorageInternal.h"
 #include "logSource.h"
 #include "autoRun.h"

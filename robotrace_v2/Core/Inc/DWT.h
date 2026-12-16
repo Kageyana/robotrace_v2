@@ -8,7 +8,6 @@
 //====================================//
 #include "stm32f446xx.h" // IRQn_Typeが見つからなかったので
 #include <core_cm4.h>
-#include "main.h"
 
 #define initCycleCounter() \
 	CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;

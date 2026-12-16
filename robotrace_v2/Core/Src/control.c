@@ -2,6 +2,7 @@
 // インクルード
 //====================================//
 #include "control.h"
+#include "main.h"
 #include "analysisDisplay.h"
 #include "slipDetection.h"
 #include "autoRun.h"

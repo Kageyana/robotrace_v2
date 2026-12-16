@@ -4,7 +4,8 @@
 //====================================//
 // インクルード
 //====================================//
-#include "main.h"
+#include <stdbool.h>
+#include <stdint.h>
 //====================================//
 // 調整パラメータ
 //====================================//
@@ -24,7 +25,6 @@
 #define LS_COUNTERPERIOD htim3.Init.Period * 0.5f
 #define LS_TIMER htim3
 #define LS_CHANNEL TIM_CHANNEL_3
-#define PSC htim3.Init.Prescaler
 #define TIMER_TICK 90 // タイマクロック周波数[MHz]
 
 // ファイル名

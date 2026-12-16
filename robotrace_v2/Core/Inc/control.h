@@ -3,7 +3,6 @@
 //====================================//
 // インクルード
 //====================================//
-#include "main.h"
 #include "speedParameters.h"
 #include "SDcard.h"
 #include "IMU.h"

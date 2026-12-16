@@ -2,6 +2,7 @@
 // インクルード
 //====================================//
 #include "timer.h"
+#include "main.h"
 #include "slipDetection.h"
 #include "BMI088.h"
 #include "PIDcontrol.h"

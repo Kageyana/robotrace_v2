@@ -2,7 +2,12 @@
 // インクルード
 //====================================//
 #include "emergencyStop.h"
+#include "control.h"
+#include "IMU.h"
+#include "PIDcontrol.h"
 #include "encoder.h"
+#include <math.h>
+#include <stdlib.h>
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//

@@ -4,7 +4,6 @@
 // インクルード
 //====================================//
 #include "runMemory.h"
-#include "main.h"
 #include "encoder.h"
 #include "stdlib.h"
 #include "math.h"
