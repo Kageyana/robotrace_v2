@@ -7,6 +7,7 @@
 1. リポジトリルート`D:\robotrace\robotrace_v2`と既存差分を確認する。ビルドのworkdirは`D:\robotrace\robotrace_v2\robotrace_v2`、解析・文書・ローカル検証はリポジトリルートを明示する。別リポジトリとの読取は絶対パス、Gitは`git -C <対象ルート>`を使う。
 2. 関連する失敗事例を既存フォルダから検索し、最新追記まで読む。手順の読込結果を確認してから、依存する操作を組み立てる。
 3. 必須パスは`Test-Path -LiteralPath`で確認し、Falseなら停止する。未知のファイルは実在する親へ`rg --files <親> -g '<分類>'`を使う。過去文書・成功記録のパスも現存を保証しない。rgのパス引数に`*`やBashのbrace展開を置かず、`-g`へ分離する。終了コード2以上は検索失敗として止める。
+   一覧取得と、その結果に依存するファイルの読込みは別のツール呼出しに分ける。独立していない列挙と読込みを並列実行や同一バッチへ混ぜない。ワークスペース直下とリポジトリ直下の設定ファイルは、それぞれ実在を確認したパスだけを読む。
 4. 現在のpermission profileを確認する。作業ツリーのwrite許可から`.git`・`.agents`・個人Skill・SDの許可を推測しない。承認済み作業でreadのみの対象へ書く場合は初回から対象を限定した`require_escalated`を使う。拒否を別ツール・ACL変更で迂回しない。
 5. 出力先を絶対パスへ解決し、親を用意してから起動する。ファーム直下からリポジトリの`build/`へは`../build/`。リダイレクト失敗をビルド成功と扱わない。
 
@@ -20,9 +21,9 @@ rg -n 'Interrupt1ms|wheelClick' 'D:\robotrace\robotrace_v2\robotrace_v2\Core\Src
 
 - Pythonは`Get-Command python.exe`と実体の存在で確定する。Store aliasなら利用可能な同梱ランタイムを調べる。必要モジュールはその実体の`importlib.util.find_spec`→importで確認する。同梱環境に依存があると仮定しない。
 - Skill標準検証器にはPyYAMLが必要。不足時は構造・リンク・差分の代替検査を行い、標準検証器未実行と報告する。詳細は[PyYAML不足](失敗事例/2026-09-29-skill-validator-missing-pyyaml.md)。
-- 現Windows環境ではARM/host GCC・生成exe・CubeCLTツールにDLL再配置エラーの履歴がある。該当ツールは初回から許可された制限外環境を使う。起動失敗をソース不良と解釈せず、環境が変わったら版表示等で確認する。
+- 現Windows環境ではARM/host GCC・生成exe・CubeCLTツールにDLL再配置エラーの履歴がある。該当ツールは初回から許可された制限外環境を使う。配布済みの`RlogToCsv.exe`を子プロセスで呼ぶPowerShell回帰も、親のテスト入口から同じ実行条件を使う。起動失敗をソース不良と解釈せず、環境が変わったら版表示等で確認する。
 - 日本語テキストはUTF-8を明示し、BOM混在入力は`utf-8-sig`で読む。Python出力は`PYTHONIOENCODING=utf-8`、Matplotlibはimport前に書込可能な`MPLCONFIGDIR`を設定する。CLI出力は原バイトを保存し、保存規約/BOMを確認して表示用に復号する。
-- 日本語を含むWindows PowerShell 5.1用ps1はUTF-8 BOMを維持し、変更後は実`powershell.exe -NoProfile -File`で確認する。`foreach`結果は配列へ保持してからパイプへ渡す。
+- 日本語を含むWindows PowerShell 5.1用ps1はUTF-8 BOMを維持し、変更後は実`powershell.exe -NoProfile -ExecutionPolicy Bypass -File`で確認する。DSHブリッジなどPowerShell 7用ps1も、署名ポリシーがある環境では`pwsh.exe -NoProfile -ExecutionPolicy Bypass -File`でプロセス限定の起動条件を使い、端末のポリシーは変更しない。`foreach`結果は配列へ保持してからパイプへ渡す。
 - 複雑な複数行コードやHTMLを`python -c`・`node -e`へ埋め込まずスクリプトを使う。`$skill-name`等の保存は単一引用符でリテラルを保つ。
 - 編集アンカーは直前に読んだ一意な完全行を使う。C識別子の置換は単語境界、関数抽出はプロトタイプと定義を区別する。文字化けコメントや関数を横断する貪欲な正規表現に依存しない。
 - `apply_patch`の同一パスは1つの`Update File`にまとめる。全置換でも同じパッチにDelete/Addを重ねない。大幅改稿は別領域で更新案を検査し、変更前ハッシュ一致を確認して反映する。

@@ -185,3 +185,9 @@ rg --files .vscode robotrace_v2/.vscode -g '*.json'で再取得し、tasks.json�
 共通事前確認を読んだ後にも、rgのパスへCore/Src/path*を渡してos error123。続く検索ではルートにないCMakeLists.txtと未確認の解析スクリプト名を含めos error2。既存のglob分離・存在確認をコマンドへ適用できなかった再発。原本・製品コードへの変更はない。
 
 対処は実在Core/Srcへ-g 'path*.c'を付けた検索。pathBuildSpeedProfile等の定義を終了0で確認した。再発防止としてanalysis/script/search_pathcurve_sources.ps1に既知ルート存在検査・glob分離・native終了2以上で停止を固定し、ログ解析Skillの実行点へこの入口を追加。初回wrapper実行は共通手順の-ExecutionPolicy Bypassを落としてAuthorizationManagerで停止したため、共通手順と同じpowershell.exe -NoProfile -ExecutionPolicy Bypass -Fileで確認する。端末のポリシーやACLは変更しない。status: resolved（修正検索・入口確認）。
+
+## 2026-11-23：VS Codeタスク切替調査で列挙前の参照を並列化
+
+BLE書き込みへの切替調査で、設定ディレクトリの一覧取得と、それに依存するtasks.jsonの読込みを同じ並列実行へ混ぜた。ファームウェア直下にあるtasks.jsonに加え、存在しないリポジトリ直下の.vscode/tasks.jsonも読もうとしてGet-Contentが失敗した。初回調査時に既存の階層確認・事例確認を実行順へ適用しなかった再発であり、製品・実機の変更前に発生した。
+
+対処は実在一覧を確定してからファームウェア直下のタスクだけを読み、JSONと依存関係を検査したこと。共通事前確認のパス検査の実行点へ、列挙と依存読込みを別のツール呼出しへ分け、並列バッチに混ぜない条件を追加した。BLEタスク変更案は既存ファイルのSHA一致と新規出力先の不存在を検査してから反映する。status: resolved（参照パスと適用前の検査）。実機書き込みの検証とは別の調査手順の記録である。

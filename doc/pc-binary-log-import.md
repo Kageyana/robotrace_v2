@@ -10,7 +10,7 @@
 
 ## PCの取込
 
-実装先は`C:\tool\AutoCopyCsvFromSd`。既存スクリプト名、`RT_LOG`ラベル、2秒ポーリング、CSV保存先`F:\Dropbox\Document\robotrace\Log\v2`を維持する。
+実装先は`C:\tools\AutoCopyCsvFromSd`。既存スクリプト名、`RT_LOG`ラベル、2秒ポーリング、CSV保存先`F:\Dropbox\Document\robotrace\Log\v2`を維持する。通常起動では追加フォルダ`D:\robotrace\BLE_log`直下の番号付きbinも監視する。追加フォルダはサイズ・更新時刻が2秒以上変わらないことを確認してから同じ全CRC検証・保存手順へ進む。全監視先を列挙後、先に検出し準備できたものから取り込み、同じ周期で初検出したものは作成時刻・フルパス順とする。2秒以内の厳密な到着順は保証しない。
 
 1. SDの番号付きbinを`temp/<入力SHA256>/<番号>.bin`へコピーし、SHA256照合する。
 2. 同梱の`RlogToCsv.exe`でヘッダ・全記録・メタデータCRC、対応形式、実長、ファイル名とヘッダ番号を検証する。
@@ -18,13 +18,17 @@
 4. 保存先内の作業コピーをSHA256照合し、上書き不可のrenameで正式CSVを公開する。
 5. 保存先CSVとSD入力を再照合した後だけSD側原本を削除する。temp内の原本binとCSVは保持する。
 
+曲率・クロス補正・XYは、各ログの`encoderPulsePerMeter`を使って計算する。項目がない旧ログには58,019 pulse/mを使う。項目が重複しているか値が不正な場合は変換がエラーで終了する。
+
 同名CSVが同じバイト列なら中断後の再取込を完了できる。違えば上書き・SD原本削除をしない。CRC不正・未知スキーマ・コピー失敗時も原本を保持する。旧CSVは変換せず取込可能。設定、tmp、part、番号以外のCSVは対象外。二重監視をmutexで防止する。
 
-`-SourceFolder <フォルダ> -NoDeleteSource`で原本保持の1回取込ができる。通常監視にPython・MATLAB・コンパイラは不要。変換器のソースとRLOG v2ヘッダを同梱する。保存列の追加・削除・順序変更では更新不要。計算列や保存型・コンテナ仕様を変更するときはPC変換器も更新する。
+追加フォルダ側も正常保存・照合後だけ原本を削除し、temp原本は保持する。同番号の後着ログは同じCSVなら取込完了とし、異なるCSVなら上書き・原本削除をしない。`-WatchFolders`で追加先の変更、PowerShellから`-WatchFolders @()`でSDのみの監視ができる。追加先がなくてもSD監視は続ける。失敗ファイルは30秒後に再試行し、他の取込を妨げない。
+
+`-SourceFolder <フォルダ> -NoDeleteSource`で原本保持の1回取込ができ、このモードでは追加監視を使わない。`-NoDeleteSource`は通常監視のSD・追加フォルダにも適用する。通常監視にPython・MATLAB・コンパイラは不要。変換器のソースとRLOG v2ヘッダを同梱する。保存列の追加・削除・順序変更では更新不要。計算列や保存型・コンテナ仕様を変更するときはPC変換器も更新する。
 
 ps1の右クリック「PowerShellで実行」でも起動できる。既存監視が動いていれば二重起動の案内を表示し、Enterまで画面を残す。起動エラーも画面と`temp/startup-error.log`へ記録する。非表示/非対話起動、単発取込、`-NoPause`指定は入力待ちしない。既存監視が起動中なら再実行せずカードを挿せばよい。
 
-現行回帰は`python validation/log_storage/run.py --converter C:/tool/AutoCopyCsvFromSd/RlogToCsv.exe`。機体CSV互換テストに代わり、実保存binの全検証と型付き行・PC出力の数値一致を確認する。
+現行回帰は`python validation/log_storage/run.py --converter C:/tools/AutoCopyCsvFromSd/RlogToCsv.exe`。機体CSV互換テストに代わり、実保存binの全検証と型付き行・PC出力の数値一致を確認する。
 
 ## 確認結果（移行前RLOG v1）
 

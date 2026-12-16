@@ -1,6 +1,7 @@
 .metadata/
 build/
 __pycache__/
+tools/dsh-bridge/
 
 robotrace_v2/Debug/
 robotrace_v2/.settings/

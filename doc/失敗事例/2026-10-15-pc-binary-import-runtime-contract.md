@@ -5,6 +5,16 @@ task: 機体のbin保存とAutoCopyCsvFromSdによるPC側CSV変換
 
 # PC取込ツールの文字コード・モジュール・固定ヘッダ依存
 
+## 2026-11-29：監視改修時のブリッジ起動と変換器テスト
+
+DSHブリッジを直接起動すると署名ポリシーで実行前に停止した。`pwsh.exe -NoProfile -ExecutionPolicy Bypass -File`によるプロセス限定の条件で起動できた。端末ポリシーは変更していない。起動後は完了報告を得る前にユーザーが直接編集へ切替を指示したため、所有ブリッジPIDと子プロセスの終了を確認した。途中差分は未完成で、実装成功・監査成功とは扱わず採用していない。
+
+直接編集後の隔離回帰では、配布済み`RlogToCsv.exe`を通常制限下のPowerShellから起動し、既知の`Illegal System DLL Relocation`で停止した。コンバーターのCRC拒否や監視ロジックの不具合ではない。同じテスト入口を承認付き制限外で実行すると、実binの変換・安定待ち・SD独立取込・CRC不正拒否・同名一致/不一致・原本保持・処理順の確認が終了0で成功した。元の保全binはSHA256不変。回避確認はresolved、制限環境でのDLL起動自体は未解決。
+
+再発防止は共通事前確認の実行点へ反映した。PowerShellブリッジにはプロセス限定の実行ポリシーを指定し、既存exeを呼ぶ回帰も親テストから必要な制限外条件を使う。証跡は`C:\tool\AutoCopyCsvFromSd\temp\ble-watch-review\test-watch.ps1`と同フォルダの隔離入力・出力。DSHによる実装の完了を確認した記録ではない。
+
+稼働確認では通常権限の`Get-Process`から承認付きで起動した監視が見えず、同じ権限で確認するとPIDは生存していた。また通常の`StreamReader(path, encoding)`は稼働ログの共有違反となり、`FileStream`に`FileShare.ReadWrite | FileShare.Delete`を指定してからCP932の`StreamReader`へ渡すと読めた。Windows PowerShell 5.1のリダイレクト出力をUTF-8と決めつけない。監視先2か所の表示・プロセス生存・stderr 0 Bを確認済み。
+
 ## 2026-10-16 実カード取込の一時的なファイル占有
 
 2026-10-16 02時台に13307.binと13310.binで再発した。tempのbin・CSVと変換器stderr（空）は正常で、保存先の`.13310.<GUID>.copying`が繰り返し残り、正式13310.csvが作られていなかった。失敗箇所はCSV変換ではなく保存先のFile.Moveで、共有違反だった。占有元のプロセスは未特定。従来の30秒後再取込では毎回新しいGUIDの作業ファイルを作るため、一時占有の解除前にrename・finally削除が失敗すると作業ファイルが蓄積した。
