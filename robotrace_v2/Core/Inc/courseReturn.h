@@ -13,7 +13,7 @@
 #define COURSE_RETURN_ENABLE 1 // 自動帰還[0:無効、1:有効]。対象は完全逸脱（停止5）とPATH系の自己位置喪失（停止7）。
 #define COURSE_RETURN_GOAL_TO_START_MM 1000.0F // ゴールマーカーからスタートマーカーまでの距離[mm]。競技規定値。
 #define COURSE_RETURN_CAPTURE_S_MM (-640.0F) // 白線へ垂直に進入する前後位置[mm]。規定コースはゴール～スタート間。自宅コースの曲率変化点(-790)とゴールマーカー(-494)の中間。実機の前後誤差は±150mm程度あり、マーカーは捕捉条件で除く。
-#define COURSE_RETURN_APPROACH_OFFSET_MM 300.0F // 垂直進入を始める白線からの横距離[mm]。
+#define COURSE_RETURN_APPROACH_OFFSET_MM 250.0F // 垂直進入を始める白線からの横距離[mm]。内側の別ラインとの余裕と、白線手前の余裕の兼ね合い。
 #define COURSE_RETURN_INTERIOR_MIN_MM 50.0F // 走行軌跡の距離平均横位置がこれ以上なら、その側をコース内側として進入する[mm]。未満なら停止位置の側。
 #define COURSE_RETURN_CAPTURE_GATE_MM 250.0F // 白線捕捉を受け付ける推定白線からのセンサー横距離[mm]。外側の白線は無視する。
 #define COURSE_RETURN_SEEK_OVERSHOOT_MM 350.0F // 推定白線の反対側へこの横距離を越えても未捕捉なら中止する[mm]。
