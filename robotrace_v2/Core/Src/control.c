@@ -12,6 +12,7 @@
 #include "encoder.h"
 #include "motor.h"
 #include "logTransfer.h"
+#include "courseReturn.h"
 #include "fatfs.h"
 #include "battery.h"
 #include <math.h>
@@ -59,6 +60,8 @@ speedParam tgtParam = {
 };
 // 経路追従へ渡す1msの生エンコーダ増分。未検証の滑り距離補正は行わない。
 static int32_t encCurrentCorr_p = 0;
+#define PATTERN_COURSE_RETURN 110U // コースアウト後の帰還。100超なので1ms処理は速度PIDとラインPIDを更新する。
+static CourseReturnPhase shownReturnPhase = COURSE_RETURN_IDLE; // 画面へ表示済みの帰還段階
 //====================================//
 // プロトタイプ宣言
 //====================================//
@@ -67,6 +70,7 @@ static const char *getRunStartBlockReason(void);
 static bool isRunStartAllowed(void);
 static void showRunStartBlocked(const char *reason);
 static bool blockRunStartIfNeeded(void);
+static void resetToStandby(void);
 /////////////////////////////////////////////////////////////////////
 // モジュール名 restartADC2
 // 処理概要     ADC2の取得方式を切り替え、待機時は1組、連続取得時は電流平均窓分のDMA完了を待つ
@@ -189,6 +193,20 @@ static void showRunLogStatus(const char *sdStatus, const char *bleStatus)
 	ssd1306_printf(Font_6x8, "%-21s", bleStatus ? bleStatus : "");
 }
 /////////////////////////////////////////////////////////////////////
+// モジュール名 showCourseReturnStatus
+// 処理概要     緊急停止理由の行へ帰還の段階または開始しない理由を表示する
+// 引数         label: 見出し、detail: 段階名または理由
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+static void showCourseReturnStatus(const char *label, const char *detail)
+{
+	char text[19];
+	snprintf(text, sizeof(text), "%s %s", label, detail);
+	// 7ピクセル幅の文字18個で、停止理由と前の段階の文字まで上書きする。
+	ssd1306_SetCursor(0, 35);
+	ssd1306_printf(Font_7x10, "%-18s", text);
+}
+/////////////////////////////////////////////////////////////////////
 // モジュール名 showRunLogTransfer
 // 処理概要     SD保存完了と転送中または最終結果を併記する
 // 引数         state: BLEログ送信状態
@@ -202,6 +220,7 @@ static void showRunLogTransfer(LogTransferState state)
 		[LOG_TRANSFER_SENT] = "BLE Sent",
 		[LOG_TRANSFER_NO_RECEIVER] = "BLE No receiver",
 		[LOG_TRANSFER_FAILED] = "BLE Failed",
+		[LOG_TRANSFER_SKIPPED] = "BLE Skipped",
 	};
 	showRunLogStatus("SD Saved", labels[state]);
 }
@@ -886,6 +905,7 @@ void loopSystem(void)
 			optimalIndex = 0;
 
 			clearXYcie(); // 座標計算変数初期化
+			courseReturnStartTracking(); // コースアウト後の帰還に使う原点をスタートマーカーにする
 			if (isPathRunMode(optimalTrace))
 			{
 				pathFollowerReset();
@@ -1008,6 +1028,7 @@ void loopSystem(void)
 	case 102:
 		setTargetSpeed(0);
 		motorCommandOutSynth(0, 0, 0);
+		courseReturnStopTracking(); // 正常終了では帰還しない
 
 		int16_t savedLogNo = 0;
 		bool logSaved = false;
@@ -1117,24 +1138,7 @@ void loopSystem(void)
 				setADC2Standby(true);
 				__WFI(); // スイッチが離されるまで待つ。
 			}
-			setADC2Standby(false);
-			softreset = true;				// ソフトウェアリセット実行
-			initSystem();			// 初期化処理実行
-			initMarkerSensor();	// マーカーセンサ初期化
-			resetEmcStop();		// 緊急停止フラグクリア
-			setupFlags.start= 0;	// スタートフラグクリア
-			autoStart = 0;			// 自動走行フラグクリア
-			optimalTrace = 0;		// 2次走行モードクリア
-			pattern.display = HEX_START; // 16進表示モードクリア
-			pattern.calibration = 1; // 拡張UIなしでも入力待ちに戻る。
-			pattern.beforeHex = 255;	// 16進表示モードクリア
-			encClick = 0;				// ホイールクリッククリア
-			encTotalN = 0;				// エンコーダ総パルス数クリア
-			lineTraceOmegaFBCtrl.Int = 0;
-			stateCrossLine = false;		// クロスライン検出状態クリア
-			clearMarkerProcessState();	// マーカーセンサ処理状態クリア
-			softreset = false;			// ソフトウェアリセット状態を解除
-			patternTrace = 0;
+			resetToStandby();
 		}
 		else
 		{
@@ -1143,6 +1147,33 @@ void loopSystem(void)
 			__WFI();
 		}
 		break;
+
+	case PATTERN_COURSE_RETURN:
+	{
+		// モーター出力は1ms処理が行う。ここでは中止要求・表示・終了後の遷移だけを扱う。
+		if (swValTact == SW_PUSH) courseReturnRequestAbort();
+		const CourseReturnPhase returnPhase = courseReturnGetPhase();
+		if (modeDSP && returnPhase != shownReturnPhase)
+		{
+			shownReturnPhase = returnPhase;
+			if (returnPhase == COURSE_RETURN_FAILED)
+				showCourseReturnStatus("Ret NG", courseReturnFailName(courseReturnGetFail()));
+			else
+				showCourseReturnStatus("Return", courseReturnPhaseName(returnPhase));
+		}
+		if (returnPhase == COURSE_RETURN_DONE)
+		{
+			motorCommandOut(0, 0);
+			resetToStandby(); // スタートマーカー手前の白線上で発進待ちへ戻る
+		}
+		else if (returnPhase == COURSE_RETURN_FAILED || returnPhase == COURSE_RETURN_IDLE)
+		{
+			// 中止理由を表示したままリセット待ちへ移る。スイッチ中止では押下中のため発進待ちへ戻る。
+			courseReturnStopTracking();
+			patternTrace = 103;
+		}
+		break;
+	}
 
 	default:
 		break;
@@ -1204,12 +1235,18 @@ void emergencyStop(void)
 		case STOP_OVERSPEED:
 			ssd1306_printf(Font_7x10, "OVERSPEED");
 			break;
+		case STOP_LOCALIZATION:
+			ssd1306_printf(Font_7x10, "LOCALIZATION");
+			break;
 		}
 	}
 
+	// 帰還する停止では、SD保存の完了だけ待って戻る。BLE送信は行わず、ログは後でSDから取り込む。
+	logTransferSetSuppressed(courseReturnCanBegin(emcStop) == COURSE_RETURN_START_OK);
 	const bool savingLog = initMSD && modeLOG;
 	if (savingLog) (void)saveRunLog();
 	else if (initMSD) endTempFile();
+	logTransferSetSuppressed(false);
 
 	bool storageReady = finishBinaryLogStorage();
 	if (modeDSP && !savingLog && !storageReady) {
@@ -1218,7 +1255,50 @@ void emergencyStop(void)
 	autoStart = 0U;
 	autoStartAnalyze = 0;
 	autoRunAbortSeries(&autoRunState);
+
+	// コースアウトとPATH系の軌跡逸脱では、SDへのログ保存が終わってからスタートマーカー手前へ戻る。
+	const CourseReturnStartResult returnStart = courseReturnBegin(emcStop);
+	if (returnStart == COURSE_RETURN_START_OK)
+	{
+		shownReturnPhase = COURSE_RETURN_IDLE;
+		patternTrace = PATTERN_COURSE_RETURN;
+		return;
+	}
+	courseReturnStopTracking();
+	if (modeDSP && returnStart != COURSE_RETURN_START_NOT_COURSE_OUT &&
+		returnStart != COURSE_RETURN_START_DISABLED)
+	{
+		showCourseReturnStatus("No ret", courseReturnStartResultName(returnStart));
+	}
 	patternTrace = 103;
+}
+///////////////////////////////////////////////////////////////////////////
+// モジュール名 resetToStandby
+// 処理概要     ソフトウェアリセットで初期化し、発進待ちへ戻る
+// 引数         なし
+// 戻り値       なし
+///////////////////////////////////////////////////////////////////////////
+static void resetToStandby(void)
+{
+	courseReturnStopTracking();
+	setADC2Standby(false);
+	softreset = true;				// ソフトウェアリセット実行
+	initSystem();			// 初期化処理実行
+	initMarkerSensor();	// マーカーセンサ初期化
+	resetEmcStop();		// 緊急停止フラグクリア
+	setupFlags.start= 0;	// スタートフラグクリア
+	autoStart = 0;			// 自動走行フラグクリア
+	optimalTrace = 0;		// 2次走行モードクリア
+	pattern.display = HEX_START; // 16進表示モードクリア
+	pattern.calibration = 1; // 拡張UIなしでも入力待ちに戻る。
+	pattern.beforeHex = 255;	// 16進表示モードクリア
+	encClick = 0;				// ホイールクリッククリア
+	encTotalN = 0;				// エンコーダ総パルス数クリア
+	lineTraceOmegaFBCtrl.Int = 0;
+	stateCrossLine = false;		// クロスライン検出状態クリア
+	clearMarkerProcessState();	// マーカーセンサ処理状態クリア
+	softreset = false;			// ソフトウェアリセット状態を解除
+	patternTrace = 0;
 }
 ///////////////////////////////////////////////////////////////////////////
 // モジュール名 countDown

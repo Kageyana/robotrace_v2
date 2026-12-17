@@ -3,6 +3,7 @@
 //====================================//
 // インクルード
 //====================================//
+#include <stdbool.h>
 #include <stdint.h>
 
 // 停止中にPCと共有する容量[B]。v5は下半分を公開し、上半分で次を読む。
@@ -20,7 +21,8 @@ typedef enum {
     LOG_TRANSFER_SENDING,
     LOG_TRANSFER_SENT,
     LOG_TRANSFER_NO_RECEIVER,
-    LOG_TRANSFER_FAILED
+    LOG_TRANSFER_FAILED,
+    LOG_TRANSFER_SKIPPED
 } LogTransferState;
 
 // PCが書くのはhostSessionとhostAckのみ。frameはFWが最後に公開する。
@@ -40,5 +42,6 @@ extern volatile LogTransferMailbox logTransferMailbox;
 // プロトタイプ宣言
 //====================================//
 void logTransferSetStatusCallback(void (*callback)(LogTransferState));
+void logTransferSetSuppressed(bool suppressed);
 void logTransferSendSaved(uint16_t number);
 #endif

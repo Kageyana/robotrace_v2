@@ -13,6 +13,7 @@
 #include "SDcard.h"
 #include "encoder.h"
 #include "setup.h"
+#include "courseReturn.h"
 #include <math.h>
 #include <stdint.h>
 //====================================//
@@ -263,6 +264,9 @@ void Interrupt1ms(void)
 		}
 	}
 
+	// コースアウト後の帰還用に、スタートマーカー基準の車軸位置を停止中も積分する。
+	courseReturnUpdatePose1ms(encCurrentN, imuVal.gyro.z);
+
 	// V2だけを1msごとに更新し、採用した縦横判定をログと次走SLIP計画へ渡す。
 	ImuTangentialSample tangential = IMU_GetTangentialSample();
 	SlipDetectionInput slipInput = {
@@ -336,6 +340,8 @@ void Interrupt1ms(void)
 
 		motorControlSpeedLR(targetL, targetR);
 	}
+	// 帰還中は上で更新した速度PID・ラインPIDを使い、ここでモーターへ出力する。
+	courseReturnControl1ms();
 	if (patternTrace > 10 && patternTrace < 100)
 	{
 		// 走行中に処理
@@ -421,7 +427,7 @@ void Interrupt1ms(void)
 		getSwitches();	// スイッチの入力を取得
 		countDown();	// カウントダウン処理
 		setupCount();	// セットアップ用タイマを更新
-		wheelClick();	// セットアップ用ホイールクリック処理
+		if (!courseReturnIsActive()) wheelClick();	// 帰還中はクリック用のモーター出力を重ねない
 	}
 
 	switch (cnt5)

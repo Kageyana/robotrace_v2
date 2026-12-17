@@ -19,6 +19,7 @@ volatile LogTransferMailbox logTransferMailbox = {
 static uint32_t frameCounter;
 static LogTransferColumn columnModel;
 static void (*statusCallback)(LogTransferState);
+static bool transferSuppressed; // trueの間はSD保存後の転送を行わない
 _Static_assert(offsetof(LogTransferMailbox, hostSession) == 28U, "PC control offset");
 _Static_assert(offsetof(LogTransferMailbox, data) == 76U, "PC payload offset");
 _Static_assert(sizeof(LogTransferMailbox) == 76U + LOG_TRANSFER_BLOCK_BYTES, "PC mailbox layout");
@@ -36,6 +37,17 @@ _Static_assert(sizeof(LogTransferMailbox) == 76U + LOG_TRANSFER_BLOCK_BYTES, "PC
 void logTransferSetStatusCallback(void (*callback)(LogTransferState))
 {
     statusCallback = callback;
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 logTransferSetSuppressed
+// 処理概要     SD保存後のログ転送を行わない期間を設定する。コースアウト後の帰還で転送を待たないために使う
+// 引数         suppressed: true: 転送しない、false: 通常どおり転送する
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+void logTransferSetSuppressed(bool suppressed)
+{
+    transferSuppressed = suppressed;
 }
 
 /////////////////////////////////////////////////////////////////////
@@ -85,6 +97,10 @@ void logTransferSendSaved(uint16_t number)
 {
     uint32_t session = logTransferMailbox.hostSession;
     if (modeLOG) return;
+    if (transferSuppressed) {
+        if (statusCallback) statusCallback(LOG_TRANSFER_SKIPPED);
+        return; // SD原本は残るので、PCへは後でSDから取り込む。
+    }
     if (session == 0U) {
         if (statusCallback) statusCallback(LOG_TRANSFER_NO_RECEIVER);
         return; // PCが待機していない場合はSDへ触れない。
