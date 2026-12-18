@@ -29,6 +29,7 @@ static bool slipWasRunning, slipCurrentCalibrated;
 //====================================//
 // プロトタイプ宣言
 //====================================//
+static void controlLineTraceOmegaWheels1ms(void);
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 updateSlipCurrentSample
@@ -193,6 +194,32 @@ static void timerTimingIdleLoad(void)
 }
 #endif
 /////////////////////////////////////////////////////////////////////
+// モジュール名 controlLineTraceOmegaWheels1ms
+// 処理概要     角速度FBのライン追従量を左右輪の目標速度差へ換算し、左右独立の速度PIDを更新する
+// 引数         なし（平均目標速度はtargetSpeed[pulse/ms]を使う）
+// 戻り値       なし（veloCtrlL/R.pwmへ正規化指令-1000～1000を設定する）
+/////////////////////////////////////////////////////////////////////
+static void controlLineTraceOmegaWheels1ms(void)
+{
+	motorControlTraceOmegaFB();
+
+	int16_t delta = (int16_t)(lineTraceOmegaFBCtrl.pwm * ENCODER_PULSES_PER_CONTROL_PULSE);
+	int16_t targetL = (int16_t)targetSpeed + delta;
+	int16_t targetR = (int16_t)targetSpeed - delta;
+	const int16_t TARGET_MAX = (int16_t)(5.0F * PULSE_MILLIMETER);
+	lineTraceLog.wheelLimitFlags =
+		((targetL > TARGET_MAX) ? 1U : 0U) | ((targetL < -TARGET_MAX) ? 2U : 0U) |
+		((targetR > TARGET_MAX) ? 4U : 0U) | ((targetR < -TARGET_MAX) ? 8U : 0U);
+	if (targetL > TARGET_MAX) targetL = TARGET_MAX;
+	if (targetL < -TARGET_MAX) targetL = -TARGET_MAX;
+	if (targetR > TARGET_MAX) targetR = TARGET_MAX;
+	if (targetR < -TARGET_MAX) targetR = -TARGET_MAX;
+	lineTraceLog.wheelTargetL = targetL;
+	lineTraceLog.wheelTargetR = targetR;
+
+	motorControlSpeedLR(targetL, targetR);
+}
+/////////////////////////////////////////////////////////////////////
 // モジュール名 Interrupt1ms
 // 処理概要     タイマー割り込み(1ms)
 // 引数         なし
@@ -305,6 +332,12 @@ void Interrupt1ms(void)
 		log_targetAngularVelocity = (int32_t)targetAngularVelocity;
 		motorControlYawRate();
 	}
+	else if (patternTrace == PATTERN_GOAL_STOP)
+	{
+		// ゴール後の減速は一次走行と同じ角速度FBライン追従＋左右輪速度PID。停止保持用に平均速度PIDも更新する。
+		controlLineTraceOmegaWheels1ms();
+		motorControlSpeed();
+	}
 	else if(patternTrace < 12 || patternTrace > 100)
 	{
 		lineTraceLog = (LineTraceLog){0};
@@ -321,24 +354,7 @@ void Interrupt1ms(void)
 	}
 	else
 	{
-		// ライン追従＋左右独立速度制御
-		motorControlTraceOmegaFB();
-
-		int16_t delta = (int16_t)(lineTraceOmegaFBCtrl.pwm * ENCODER_PULSES_PER_CONTROL_PULSE);
-		int16_t targetL = (int16_t)targetSpeed + delta;
-		int16_t targetR = (int16_t)targetSpeed - delta;
-		const int16_t TARGET_MAX = (int16_t)(5.0F * PULSE_MILLIMETER);
-		lineTraceLog.wheelLimitFlags =
-			((targetL > TARGET_MAX) ? 1U : 0U) | ((targetL < -TARGET_MAX) ? 2U : 0U) |
-			((targetR > TARGET_MAX) ? 4U : 0U) | ((targetR < -TARGET_MAX) ? 8U : 0U);
-		if (targetL > TARGET_MAX) targetL = TARGET_MAX;
-		if (targetL < -TARGET_MAX) targetL = -TARGET_MAX;
-		if (targetR > TARGET_MAX) targetR = TARGET_MAX;
-		if (targetR < -TARGET_MAX) targetR = -TARGET_MAX;
-		lineTraceLog.wheelTargetL = targetL;
-		lineTraceLog.wheelTargetR = targetR;
-
-		motorControlSpeedLR(targetL, targetR);
+		controlLineTraceOmegaWheels1ms(); // ライン追従＋左右独立速度制御
 	}
 	// 帰還中は上で更新した速度PID・ラインPIDを使い、ここでモーターへ出力する。
 	courseReturnControl1ms();

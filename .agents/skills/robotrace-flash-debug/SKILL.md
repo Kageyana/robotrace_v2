@@ -37,7 +37,7 @@ description: robotrace_v2をSTM32CubeCLT、STM32_Programmer_CLI、ST-Link/GDBで
 | UI・解析表示 | `validation/shortcut_ui/run.py`、`validation/analysis_display/run.py` |
 | 経路・白線・FF | `validation/path_curvature/run.py`、`path_fusion/run.py`、`path_heading_fusion/run.py`、`path_observation/run.py`、`path_yaw_ff/run.py`（すべて`validation/`配下） |
 | 未照合・延長・完全逸脱 | `validation/path_unmatched_speed/run.py`、`path_white_extension/run.py`、`emergency_line_loss/run.py`（同上） |
-| 停止保持・短縮探索 | `validation/stop_motor_hold/run.py`、`validation/shortcut_speed/run.py` |
+| 停止保持・短縮探索 | `validation/goal_stop_ramp/run.py`（ゴール後停止、LLVM clangでCRTなし実行）、`validation/stop_motor_hold/run.py`（旧2000ms仕様のまま未更新）、`validation/shortcut_speed/run.py` |
 
 表は試験の成功や現行全機能の被覆を保証しない。最新の進捗補正・ゲイン別設定等の専用runnerは、このチェックアウトにない場合がある。無い試験は未確認として報告する。
 

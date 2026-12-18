@@ -32,7 +32,9 @@ bool initIMU = false;		// IMU初期化状況		false:初期化失敗	true:初期�
 bool initCurrent = false;	// 電流センサ初期化状況	false:初期化失敗	true:初期化成功
 static bool softreset = false;		// ソフトウェアリセット	false:リセット未実行	true:リセット実行
 static bool normalStopHolding = false; // 通常ゴールの速度0検出後の停止制御保持中
-static uint32_t normalStopHoldTick = 0U; // 通常ゴールで速度0を初めて検出した時刻[ms]
+static uint32_t normalStopHoldTick = 0U; // 通常ゴールで停止保持を始めた時刻[ms]
+static float goalStopStartSpeed_mps = 0.0F; // ゴール確認時の平均エンコーダ速度[m/s]。減速傾斜の起点
+static uint32_t goalStopStartTick = 0U; // ゴール確認時刻[ms]。減速傾斜の起点
 uint8_t autoStart = 0;				// 5走を自動で開始する
 int16_t autoStartAnalyze = 0; 		// 自動走行で使用するログの解析番号
 
@@ -277,6 +279,56 @@ static bool stopMotorHoldComplete(bool *holding, uint32_t *startTick)
 	}
 	// 保持中に再び動いても、目標速度0のPIDを継続して停止へ戻す。
 	return *holding && (uint32_t)(now - *startTick) >= RUN_STOP_HOLD_MS;
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 goalStopBegin
+// 処理概要     ゴール後停止の減速傾斜・停止保持の状態を初期化する
+// 引数         startSpeed_mps: ゴール確認時の平均エンコーダ速度[m/s]、now: 現在時刻[ms]
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+static void goalStopBegin(float startSpeed_mps, uint32_t now)
+{
+	goalStopStartSpeed_mps = (isfinite(startSpeed_mps) && startSpeed_mps > 0.0F) ? startSpeed_mps : 0.0F;
+	goalStopStartTick = now;
+	normalStopHolding = false;
+	normalStopHoldTick = 0U;
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 goalStopTargetSpeed
+// 処理概要     ゴール後の速度目標を、減速傾斜と停止指令の大きい方にする。1パルス/ms未満は0にそろえる
+// 引数         commandSpeed_mps: 停止指令速度[m/s]（ゴール後50mm未満はstop、以後0）、now: 現在時刻[ms]
+// 戻り値       速度目標[m/s]（0、または1パルス/ms以上）
+/////////////////////////////////////////////////////////////////////
+static float goalStopTargetSpeed(float commandSpeed_mps, uint32_t now)
+{
+	const float elapsed_s = (float)(uint32_t)(now - goalStopStartTick) * 0.001F;
+	float rampSpeed_mps = goalStopStartSpeed_mps - (GOAL_STOP_DECEL_MPS2 * elapsed_s);
+	if (!(rampSpeed_mps > 0.0F)) rampSpeed_mps = 0.0F;
+	if (!(commandSpeed_mps > 0.0F)) commandSpeed_mps = 0.0F;
+	const float target_mps = (commandSpeed_mps > rampSpeed_mps) ? commandSpeed_mps : rampSpeed_mps;
+	// 速度PIDは整数のpulse/ms目標が変わった時だけ小数m/s指令からFFを再計算する。
+	// 1パルス未満の正の指令で0パルスへ変わると、前進側の転がり抵抗FFが残り続けるため0にそろえる。
+	return (target_mps * PULSE_MILLIMETER < 1.0F) ? 0.0F : target_mps;
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 goalStopHoldComplete
+// 処理概要     速度目標0の到達後に初めて速度0を検出したら停止保持を始め、保持時間の経過を判定する
+// 引数         targetZero: 速度目標が0に達した、now: 現在時刻[ms]
+// 戻り値       true: 保持時間が経過した、false: 停止待ちまたは保持中
+/////////////////////////////////////////////////////////////////////
+static bool goalStopHoldComplete(bool targetZero, uint32_t now)
+{
+	if (!normalStopHolding)
+	{
+		// 減速傾斜の途中（目標>0）の車輪ロックによる速度0では保持へ入らない。
+		if (targetZero && encCurrentN == 0)
+		{
+			normalStopHolding = true;
+			normalStopHoldTick = now;
+		}
+	}
+	// 保持中に再び動いても、目標速度0のPIDを継続して停止へ戻す。
+	return normalStopHolding && (uint32_t)(now - normalStopHoldTick) >= RUN_STOP_HOLD_MS;
 }
 
 // タイマ関連
@@ -997,39 +1049,45 @@ void loopSystem(void)
 			motorCommandOutSynth(0, veloCtrl.pwm, steeringPwm);
 		}
 
-		// 全モードでゴールマーカー確認後は通常のライン追従による減速・停止へ移る。
+		// 全モードでゴールマーカー確認後は角速度FBライン追従による減速・停止へ移る。
 		if (SGmarker >= COUNT_GOAL)
 		{
 			goalTime = cntRun;
 			enc1 = 0;
-			normalStopHolding = false;
-			normalStopHoldTick = 0U;
-			patternTrace = 101;
+			// ゴール確認時の実速度から減速傾斜を始める。encCurrentN[pulse/ms]/[pulse/mm]=[m/s]
+			goalStopBegin((float)encCurrentN / PULSE_MILLIMETER, HAL_GetTick());
+			patternTrace = PATTERN_GOAL_STOP;
 		}
 		break;
 
-	case 101:
+	case PATTERN_GOAL_STOP:
+	{
 		if (modeDSP && !ssd1306_IsDMARunning())
 		{
 			ssd1306_UpdateScreen_DMA();        // 停止していた画面更新を再開
 		}
-		// 停止速度まで減速
-		if (normalStopHolding || enc1 >= encMM(50))
+		const uint32_t now = HAL_GetTick();
+		// 停止指令（50mm未満はstop、以後0）と減速傾斜の大きい方を目標にし、段差的な全力逆転を避ける。
+		const float commandSpeed_mps = (normalStopHolding || enc1 >= encMM(50)) ? 0.0F : tgtParam.stop;
+		const float goalTarget_mps = normalStopHolding ? 0.0F : goalStopTargetSpeed(commandSpeed_mps, now);
+		setTargetSpeed(goalTarget_mps);
+		if (normalStopHolding)
 		{
-			setTargetSpeed(0);
+			// 速度0検出後は操舵を加えず、平均速度PIDで速度0の出力を保持する。
+			motorCommandOutSynth(0, veloCtrl.pwm, 0);
 		}
 		else
 		{
-			setTargetSpeed(tgtParam.stop);
+			// 減速中は一次走行と同じ角速度FBライン追従＋左右輪速度PID（1ms処理で計算）を出力する。
+			motorCommandOut(veloCtrlL.pwm, veloCtrlR.pwm);
 		}
-		// 速度0検出後は操舵を加えず、速度0のPID出力を保持する。
-		motorCommandOutSynth(normalStopHolding ? 0 : lineTraceCtrl.pwm, veloCtrl.pwm, 0);
 
-		if (stopMotorHoldComplete(&normalStopHolding, &normalStopHoldTick))
+		if (goalStopHoldComplete(goalTarget_mps <= 0.0F, now))
 		{
 			patternTrace = 102;
 		}
 		break;
+	}
 
 	case 102:
 		setTargetSpeed(0);
