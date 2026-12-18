@@ -46,8 +46,10 @@
 // クロスライン検出関連
 #define TRACE_CROSSLINE_TH			2000 // クロスライン検出に使うラインセンサーの閾値[正規化AD値]。
 #define TRACE_CROSSLINE_DISTANCE	60 // クロスライン付近でゲインを変更する距離[mm]。
+#define TRACE_CROSSLINE_KP 1 // 1次走行のクロスライン通過中に使う比例ゲイン[1ms周期、ラインPIDと同じ倍率]。
 
 // 走行中ゲイン変更関連
+#define TRACE_STRAIGHT_KD 6 // DISTANCEの直線区間で使う微分ゲイン[1ms周期、ラインPIDと同じ倍率]。
 #define GAIN_CHANGE_ROC_ENTER			500 // カーブ用ゲインへ切り替える計画曲率半径の閾値[mm]。
 #define GAIN_CHANGE_ROC_EXIT			600 // 直線用ゲインへ戻す計画曲率半径の閾値[mm]。
 #define GAIN_CHANGE_LOOKAHEAD_ENTER		4 // カーブ進入判定で先読みする速度計画の要素数[点]。

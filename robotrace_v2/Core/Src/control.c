@@ -1457,8 +1457,8 @@ void changeGain(void)
 		{
 			beforeGainP = lineTraceOmegaFBCtrl.kp;
 			beforeGainD = lineTraceOmegaFBCtrl.kd;
-			lineTraceOmegaFBCtrl.kp = 2;
-			lineTraceOmegaFBCtrl.kd = 0;
+			lineTraceOmegaFBCtrl.kp = useCrossLineGain ? TRACE_CROSSLINE_KP : 2;
+			lineTraceOmegaFBCtrl.kd = useStraightGain ? TRACE_STRAIGHT_KD : 0;
 			lineGainChanged = true;
 		}
 	}

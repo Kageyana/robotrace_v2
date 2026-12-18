@@ -74,13 +74,14 @@ SECTIONS
   {
     . = ALIGN(4);
     KEEP(*(.isr_vector)) /* Startup code */
-    . = ALIGN(4);
+    . = ALIGN(0x200);
   } >FLASH
 
   /* The program code and other data goes into FLASH */
   .text :
   {
     . = ALIGN(4);
+    KEEP(*(.ble_pair_descriptor))
     *(.text)           /* .text sections (code) */
     *(.text*)          /* .text* sections (code) */
     *(.glue_7)         /* glue arm to thumb code */
@@ -93,6 +94,7 @@ SECTIONS
     . = ALIGN(4);
     _etext = .;        /* define a global symbols at end of code */
   } >FLASH
+  ASSERT(blePairDescriptor == ORIGIN(FLASH) + 0x200, "BLE pairing descriptor moved")
 
   /* Constant data goes into FLASH */
   .rodata :
