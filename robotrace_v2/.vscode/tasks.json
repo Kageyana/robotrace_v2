@@ -15,7 +15,7 @@
             "command": "python",
             "args": [
                 "-u",
-                "${workspaceFolder}/../../STLink_bluetooth/bridge.py",
+                "${workspaceFolder}/../../STLink-bluetooth/bridge.py",
                 "--address",
                 "D0:CC:F3:C3:59:C9"
             ],
@@ -55,7 +55,7 @@
             "command": "python",
             "args": [
                 "-u",
-                "${workspaceFolder}/../../STLink_bluetooth/robotrace-flash.py",
+                "${workspaceFolder}/../../STLink-bluetooth/robotrace-flash.py",
                 "--pause"
             ],
             "problemMatcher": [],
@@ -95,8 +95,10 @@
 			"command": "python",
 			"args": [
 				"-u",
-				"${workspaceFolder}/../../STLink_bluetooth/robotrace-flash.py",
-				"${command:cmake.launchTargetPath}"
+				"${workspaceFolder}/../../STLink-bluetooth/robotrace-flash.py",
+				"${command:cmake.launchTargetPath}",
+				"--address",
+				"D0:CC:F3:C3:59:C9"
 			],
 			"options": {
 				"cwd": "${workspaceFolder}"			},
@@ -112,7 +114,7 @@
 			],
 			"problemMatcher": [],
 			"group": {
-				"kind": "test",
+				"kind": "build",
 				"isDefault": true
 			}
 		},

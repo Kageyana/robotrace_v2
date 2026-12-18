@@ -20,7 +20,7 @@
             "serverCwd": "C:/tools/openocd/bin",
             "serverParameters": [
                 "-f",
-                "${workspaceFolder}/../../STLink_bluetooth/robotrace-swd.cfg",
+                "${workspaceFolder}/../../STLink-bluetooth/robotrace-swd.cfg",
                 "-c",
                 "gdb port 3333",
                 "-c",
