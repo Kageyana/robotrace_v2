@@ -71,18 +71,18 @@ static uint32_t transferPublish(uint32_t status, uint32_t offset, uint32_t lengt
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 transferWaitAck
-// 処理概要     同一セッションの受信確認を停止中だけ有限時間待つ
-// 引数         session:PC識別子、frame:確認対象のフレーム番号
+// 処理概要     同一セッションの応答を停止中だけ有限時間待つ
+// 引数         session:PC識別子、frame:確認対象のフレーム番号、timeoutMs:待機上限[ms]
 // 戻り値       転送エラー番号。0は受信確認済み
 /////////////////////////////////////////////////////////////////////
-static uint32_t transferWaitAck(uint32_t session, uint32_t frame)
+static uint32_t transferWaitAck(uint32_t session, uint32_t frame, uint32_t timeoutMs)
 {
     uint32_t begin = HAL_GetTick();
     for (;;) {
         __DMB();
         if (logTransferMailbox.hostAck == frame) return LOG_TRANSFER_OK;
         if (logTransferMailbox.hostSession != session) return LOG_TRANSFER_DISCONNECTED;
-        if ((uint32_t)(HAL_GetTick() - begin) >= LOG_TRANSFER_ACK_TIMEOUT_MS) return LOG_TRANSFER_TIMEOUT;
+        if ((uint32_t)(HAL_GetTick() - begin) >= timeoutMs) return LOG_TRANSFER_TIMEOUT;
         HAL_Delay(1U);
     }
 }
@@ -105,12 +105,21 @@ void logTransferSendSaved(uint16_t number)
         if (statusCallback) statusCallback(LOG_TRANSFER_NO_RECEIVER);
         return; // PCが待機していない場合はSDへ触れない。
     }
-    if (statusCallback) statusCallback(LOG_TRANSFER_SENDING);
     logTransferMailbox.frame = 0U;
     __DMB();
     logTransferMailbox.session = session;
-    logTransferMailbox.number = number;
     logTransferMailbox.fileBytes = 0U;
+    // v5ではIDLE・ファイル長0のフレームにSWDプローブが直接応答する。
+    uint32_t readyFrame = transferPublish(LOG_TRANSFER_IDLE, 0U, 0U);
+    uint32_t readyError = transferWaitAck(session, readyFrame, LOG_TRANSFER_PROBE_TIMEOUT_MS);
+    logTransferMailbox.frame = 0U;
+    __DMB();
+    if (readyError || logTransferMailbox.hostSession != session) {
+        if (statusCallback) statusCallback(LOG_TRANSFER_SKIPPED);
+        return;
+    }
+    if (statusCallback) statusCallback(LOG_TRANSFER_SENDING);
+    logTransferMailbox.number = number;
     logTransferMailbox.chunkCrc = 0U;
     logTransferMailbox.fileCrc = 0U;
     logTransferMailbox.error = 0U;
@@ -135,7 +144,7 @@ void logTransferSendSaved(uint16_t number)
     if (!logColumnReset(&columnModel, workspace, workspaceBytes, header.recordBytes)) {
         error = LOG_TRANSFER_BUSY; goto finish;
     }
-    error = transferWaitAck(session, transferPublish(LOG_TRANSFER_START, 0U, 0U));
+    error = transferWaitAck(session, transferPublish(LOG_TRANSFER_START, 0U, 0U), LOG_TRANSFER_ACK_TIMEOUT_MS);
     if (error) goto finish;
     /* Only the lower 8 KiB is published. The upper half remains firmware-owned
      * and can read the next SD block while the DK consumes the current one. */
@@ -179,7 +188,7 @@ void logTransferSendSaved(uint16_t number)
                 }
             }
         }
-        error = transferWaitAck(session, frame);
+        error = transferWaitAck(session, frame, LOG_TRANSFER_ACK_TIMEOUT_MS);
         if (!error && readFailed) error = LOG_TRANSFER_READ;
         if (!error && nextLength && !nextCoding) error = LOG_TRANSFER_BUSY;
         if (error) goto finish;
@@ -195,7 +204,7 @@ void logTransferSendSaved(uint16_t number)
     if (f_close(&file) != FR_OK) { opened = false; error = LOG_TRANSFER_CLOSE; goto finish; }
     opened = false;
     logTransferMailbox.fileCrc = ~crc;
-    error = transferWaitAck(session, transferPublish(LOG_TRANSFER_DONE, offset, 0U));
+    error = transferWaitAck(session, transferPublish(LOG_TRANSFER_DONE, offset, 0U), LOG_TRANSFER_ACK_TIMEOUT_MS);
 finish:
     if (opened && f_close(&file) != FR_OK && !error) error = LOG_TRANSFER_CLOSE;
     if (locked) sd_fatfs_unlock();

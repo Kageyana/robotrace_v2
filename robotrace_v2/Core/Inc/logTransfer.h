@@ -8,6 +8,8 @@
 
 // 停止中にPCと共有する容量[B]。v5は下半分を公開し、上半分で次を読む。
 #define LOG_TRANSFER_BLOCK_BYTES 16384U
+// 調整パラメータ: 送信前にSWDプローブの応答を待つ上限[ms]。待機中のプローブは100ms間隔で確認する。
+#define LOG_TRANSFER_PROBE_TIMEOUT_MS 500U
 // 調整パラメータ: 各ブロックのPC受信確認を待つ上限[ms]。
 #define LOG_TRANSFER_ACK_TIMEOUT_MS 10000U
 
