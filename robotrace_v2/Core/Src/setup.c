@@ -15,6 +15,15 @@
 //====================================//
 SetupFlags setupFlags = {0}; // セットアップ状態を管理
 
+// HY0020は0x08000200の記述子を読み、待機中だけPINをこのRAMへ書く。
+static volatile uint32_t blePairMailbox[2]; // 表示待機、PIN + 1（0は消去）
+__attribute__((used, section(".ble_pair_descriptor")))
+const struct {
+	uint32_t magic;
+	uint32_t version;
+	volatile uint32_t *mailbox;
+} blePairDescriptor = {0x504C4252U, 1U, blePairMailbox};
+
 // タイマ関連のカウンタをまとめた構造体
 typedef struct
 {
@@ -1316,6 +1325,43 @@ void setupCalibrationTurn1ms(void)
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////
+// モジュール名 displayBlePairingPin
+// 処理概要     発進待ち中だけBLEのPINを表示し、解除・入力・30秒経過で消去する
+// 引数         なし
+// 戻り値       true: PINを表示中、false: 通常画面を表示する
+///////////////////////////////////////////////////////////////////////////////////////
+static bool displayBlePairingPin(void)
+{
+	static uint32_t shown;
+	static uint32_t shownAt;
+	const bool ready = modeDSP && pattern.display == HEX_START && pattern.calibration == 1 &&
+		!setupFlags.start && !autoStart && !testFlags.trace_test && !testFlags.motor_test &&
+		!calibratIMU && !lineSensorPower && motorpwmL == 0 && motorpwmR == 0 &&
+		swValTact != SW_PUSH && swValTact != SW_RIGHT;
+	blePairMailbox[0] = ready ? 0x59445250U : 0U;
+	uint32_t pin = blePairMailbox[1];
+	const uint32_t now = HAL_GetTick();
+	if (!ready || pin > 1000000U || (pin != 0U && pin == shown && now - shownAt >= 30000U))
+	{
+		blePairMailbox[1] = 0U;
+		pin = 0U;
+	}
+	if (pin == shown) return pin != 0U;
+	shown = pin;
+	if (pin == 0U)
+	{
+		if (pattern.display == HEX_START) pattern.beforeHex = 255U;
+		return false;
+	}
+	shownAt = now;
+	ssd1306_FillRectangle(0, 15, 127, 63, Black);
+	ssd1306_SetCursor(28, 17);
+	ssd1306_printf(Font_7x10, "BLE pairing");
+	ssd1306_SetCursor(16, 32);
+	ssd1306_printf(Font_16x26, "%06lu", (unsigned long)(pin - 1U));
+	return true;
+}
+///////////////////////////////////////////////////////////////////////////////////////
 // モジュール名 setup
 // 処理概要     走行前設定
 // 引数         なし
@@ -1360,6 +1406,8 @@ void setup(void)
 		encClick = 0;
 	}
 
+	const bool showingBlePin = displayBlePairingPin();
+
 	// ページ番号表示
 	if (pattern.display != pattern.beforeHex)
 	{
@@ -1375,7 +1423,7 @@ void setup(void)
 		ssd1306_SetCursor(0, 3);
 		ssd1306_printf(Font_6x8, "No.%x", pattern.display);
 
-		ssd1306_FillRectangle(0, 15, 127, 63, Black); // メイン表示空白埋め
+		if (!showingBlePin) ssd1306_FillRectangle(0, 15, 127, 63, Black);
 		ssd1306_FillRectangle(24, 0, 94, 13, Black);  // ヘッダ表示空白埋め
 		ssd1306_SetCursor(28, 3);					  // ヘッダタイトル位置
 	}
@@ -1388,7 +1436,7 @@ void setup(void)
 	//------------------------------------------------------------------
 	case HEX_START:
 	{
-		setup_start(); // スタート待ち画面とキャリブレーションを制御
+		if (!showingBlePin) setup_start();
 		break;
 	}
 	//------------------------------------------------------------------
