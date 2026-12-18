@@ -71,6 +71,7 @@ static bool isRunStartAllowed(void);
 static void showRunStartBlocked(const char *reason);
 static bool blockRunStartIfNeeded(void);
 static void resetToStandby(void);
+static void resetForNextAutoRun(void);
 /////////////////////////////////////////////////////////////////////
 // モジュール名 restartADC2
 // 処理概要     ADC2の取得方式を切り替え、待機時は1組、連続取得時は電流平均窓分のDMA完了を待つ
@@ -671,6 +672,11 @@ void loopSystem(void)
 
 			switch (autoRunCurrentPlan.requestedMode)
 			{
+			case AUTO_RUN_MODE_PRIMARY:
+				// 一次走行が緊急停止して帰還した後のやり直し。解析せず通常ライン走行で走る。
+				optimalTrace = BOOST_NONE;
+				ret = 1;
+				break;
 			case AUTO_RUN_MODE_DISTANCE:
 				ret = readLogDistance(autoRunCurrentPlan.primaryLogNumber);
 				break;
@@ -1099,17 +1105,7 @@ void loopSystem(void)
 			{
 				autoStartAnalyze = savedLogNo;
 				autoStart++;
-				// 走行準備へ
-				powerLineSensors(0);
-				powerMarkerSensors(0);
-				// 初期化
-				SGmarker = 0;	// スタートマーカー通過フラグクリア
-				initMarkerSensor();	// マーカーセンサ初期化
-				resetEmcStop();	// 緊急停止フラグクリア
-				clearMarkerProcessState();	// マーカーセンサ処理状態クリア
-				lineTraceOmegaFBCtrl.Int = 0;
-				encTotalN = 0;	// エンコーダ総パルス数クリア
-				stateCrossLine = false;		// クロスライン検出状態クリア
+				resetForNextAutoRun(); // 走行準備へ
 
 				if (modeDSP) HAL_Delay(AUTO_RUN_LOG_STATUS_DISPLAY_MS);
 				patternTrace = 0;
@@ -1164,12 +1160,26 @@ void loopSystem(void)
 		if (returnPhase == COURSE_RETURN_DONE)
 		{
 			motorCommandOut(0, 0);
-			resetToStandby(); // スタートマーカー手前の白線上で発進待ちへ戻る
+			if (autoStart > 0U)
+			{
+				// 自動走行中は、スタートマーカー手前の白線上から次走を始める。
+				courseReturnStopTracking();
+				autoStart++;
+				resetForNextAutoRun();
+				patternTrace = 0;
+			}
+			else
+			{
+				resetToStandby(); // スタートマーカー手前の白線上で発進待ちへ戻る
+			}
 		}
 		else if (returnPhase == COURSE_RETURN_FAILED || returnPhase == COURSE_RETURN_IDLE)
 		{
 			// 中止理由を表示したままリセット待ちへ移る。スイッチ中止では押下中のため発進待ちへ戻る。
 			courseReturnStopTracking();
+			autoStart = 0U;
+			autoStartAnalyze = 0;
+			autoRunAbortSeries(&autoRunState);
 			patternTrace = 103;
 		}
 		break;
@@ -1242,9 +1252,11 @@ void emergencyStop(void)
 	}
 
 	// 帰還する停止では、SD保存の完了だけ待って戻る。BLE送信は行わず、ログは後でSDから取り込む。
-	logTransferSetSuppressed(courseReturnCanBegin(emcStop) == COURSE_RETURN_START_OK);
+	const bool returnPlanned = courseReturnCanBegin(emcStop) == COURSE_RETURN_START_OK;
+	logTransferSetSuppressed(returnPlanned);
 	const bool savingLog = initMSD && modeLOG;
-	if (savingLog) (void)saveRunLog();
+	bool logSaved = false;
+	if (savingLog) logSaved = saveRunLog();
 	else if (initMSD) endTempFile();
 	logTransferSetSuppressed(false);
 
@@ -1252,9 +1264,15 @@ void emergencyStop(void)
 	if (modeDSP && !savingLog && !storageReady) {
 		showRunLogStatus("SD Unavailable", "BLE Skipped");
 	}
-	autoStart = 0U;
-	autoStartAnalyze = 0;
-	autoRunAbortSeries(&autoRunState);
+	// 自動走行は、帰還する停止でログを保存できた場合だけ続ける。5走目までで終了する。
+	const bool continueAuto = returnPlanned && autoStart > 0U && autoStart < 5U && logSaved && storageReady &&
+		autoRunFailRun(&autoRunState, &autoRunCurrentPlan);
+	if (!continueAuto)
+	{
+		autoStart = 0U;
+		autoStartAnalyze = 0;
+		autoRunAbortSeries(&autoRunState);
+	}
 
 	// コースアウトとPATH系の軌跡逸脱では、SDへのログ保存が終わってからスタートマーカー手前へ戻る。
 	const CourseReturnStartResult returnStart = courseReturnBegin(emcStop);
@@ -1265,12 +1283,33 @@ void emergencyStop(void)
 		return;
 	}
 	courseReturnStopTracking();
+	autoStart = 0U;
+	autoStartAnalyze = 0;
+	autoRunAbortSeries(&autoRunState);
 	if (modeDSP && returnStart != COURSE_RETURN_START_NOT_COURSE_OUT &&
 		returnStart != COURSE_RETURN_START_DISABLED)
 	{
 		showCourseReturnStatus("No ret", courseReturnStartResultName(returnStart));
 	}
 	patternTrace = 103;
+}
+///////////////////////////////////////////////////////////////////////////
+// モジュール名 resetForNextAutoRun
+// 処理概要     自動走行の次走を始める前に、前の走行のマーカー・停止・ライン状態を初期化する
+// 引数         なし
+// 戻り値       なし
+///////////////////////////////////////////////////////////////////////////
+static void resetForNextAutoRun(void)
+{
+	powerLineSensors(0);
+	powerMarkerSensors(0);
+	SGmarker = 0;	// スタートマーカー通過フラグクリア
+	initMarkerSensor();	// マーカーセンサ初期化
+	resetEmcStop();	// 緊急停止フラグクリア
+	clearMarkerProcessState();	// マーカーセンサ処理状態クリア
+	lineTraceOmegaFBCtrl.Int = 0;
+	encTotalN = 0;	// エンコーダ総パルス数クリア
+	stateCrossLine = false;		// クロスライン検出状態クリア
 }
 ///////////////////////////////////////////////////////////////////////////
 // モジュール名 resetToStandby

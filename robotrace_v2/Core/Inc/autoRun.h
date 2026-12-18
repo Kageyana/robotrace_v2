@@ -36,6 +36,8 @@ typedef struct
 	int16_t previousLogNumber;
 	int16_t slipSourceLogNumber;
 	int16_t currentPrimaryLogNumber;
+	uint8_t nextSlot;          // 次に使うmodeByRunの位置。正常終了または緊急停止で消費する
+	bool currentConsumesSlot;  // 現在の走行がmodeByRunの方式か。一次や代替DISTANCEのやり直しはfalse
 } AutoRunState;
 
 typedef struct
@@ -84,6 +86,7 @@ void autoRunBeginSeries(AutoRunState *state);
 void autoRunAbortSeries(AutoRunState *state);
 bool autoRunPrepareRun(AutoRunState *state, uint8_t runNumber, AutoRunPlan *plan);
 bool autoRunCompleteRun(AutoRunState *state, const AutoRunPlan *plan, int16_t savedLogNumber, bool normalEnd, bool logSaved);
+bool autoRunFailRun(AutoRunState *state, const AutoRunPlan *plan);
 int16_t autoRunPrimaryLogForHeader(const AutoRunState *state, int16_t currentLogNumber);
 
 #endif // AUTORUN_H_

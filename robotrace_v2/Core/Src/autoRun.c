@@ -40,6 +40,8 @@ static void resetSeriesState(AutoRunState *state)
 	state->previousLogNumber = 0;
 	state->slipSourceLogNumber = 0;
 	state->currentPrimaryLogNumber = 0;
+	state->nextSlot = 0U;
+	state->currentConsumesSlot = false;
 }
 
 /////////////////////////////////////////////////////////////////////
@@ -401,6 +403,7 @@ void autoRunAbortSeries(AutoRunState *state)
 bool autoRunPrepareRun(AutoRunState *state, uint8_t runNumber, AutoRunPlan *plan)
 {
 	AutoRunPlan prepared = {0U, AUTO_RUN_MODE_INVALID, 0, 0};
+	bool consumesSlot = false;
 
 	if (state == NULL || plan == NULL || !state->configReady || runNumber < 1U || runNumber > 5U)
 	{
@@ -414,21 +417,36 @@ bool autoRunPrepareRun(AutoRunState *state, uint8_t runNumber, AutoRunPlan *plan
 		}
 		prepared.requestedMode = AUTO_RUN_MODE_PRIMARY;
 	}
+	else if (!state->seriesActive)
+	{
+		return false;
+	}
+	else if (state->firstLogNumber <= 0)
+	{
+		// 一次走行が緊急停止して帰還した場合は、正常終了した一次ログができるまで一次をやり直す。
+		prepared.requestedMode = AUTO_RUN_MODE_PRIMARY;
+	}
 	else
 	{
-		if (!state->seriesActive || state->firstLogNumber <= 0 || state->previousLogNumber <= 0)
+		if (state->previousLogNumber <= 0 || state->nextSlot >= AUTO_RUN_CONFIG_SLOT_COUNT)
 		{
 			return false;
 		}
-		prepared.requestedMode = state->modeByRun[runNumber - 2U];
+		prepared.requestedMode = state->modeByRun[state->nextSlot];
 		prepared.primaryLogNumber = state->firstLogNumber;
+		consumesSlot = true;
 		if (prepared.requestedMode == AUTO_RUN_MODE_SLIP)
 		{
-			if (state->previousMode != AUTO_RUN_MODE_DISTANCE)
+			if (state->previousMode == AUTO_RUN_MODE_DISTANCE)
 			{
-				return false;
+				prepared.slipSourceLogNumber = state->previousLogNumber;
 			}
-			prepared.slipSourceLogNumber = state->previousLogNumber;
+			else
+			{
+				// 直前のDISTANCEが緊急停止した場合は、SLIPの前にDISTANCEをやり直す。SLIPは次走へ残す。
+				prepared.requestedMode = AUTO_RUN_MODE_DISTANCE;
+				consumesSlot = false;
+			}
 		}
 	}
 	prepared.runNumber = runNumber;
@@ -437,6 +455,7 @@ bool autoRunPrepareRun(AutoRunState *state, uint8_t runNumber, AutoRunPlan *plan
 	state->currentMode = prepared.requestedMode;
 	state->currentPrimaryLogNumber = prepared.primaryLogNumber;
 	state->slipSourceLogNumber = prepared.slipSourceLogNumber;
+	state->currentConsumesSlot = consumesSlot;
 	state->currentPlanValid = true;
 	return true;
 }
@@ -455,7 +474,7 @@ bool autoRunCompleteRun(AutoRunState *state, const AutoRunPlan *plan, int16_t sa
 	{
 		return false;
 	}
-	if (plan->runNumber == 1U)
+	if (plan->requestedMode == AUTO_RUN_MODE_PRIMARY)
 	{
 		state->firstLogNumber = savedLogNumber;
 		state->previousMode = AUTO_RUN_MODE_PRIMARY;
@@ -464,7 +483,29 @@ bool autoRunCompleteRun(AutoRunState *state, const AutoRunPlan *plan, int16_t sa
 	{
 		state->previousMode = plan->requestedMode;
 	}
+	if (state->currentConsumesSlot) state->nextSlot++;
 	state->previousLogNumber = savedLogNumber;
+	state->currentPlanValid = false;
+	return true;
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 autoRunFailRun
+// 処理概要     緊急停止後に自動帰還した走行を終え、次走へ進める。参照元には登録しない
+// 引数         state: オートスタート状態, plan: 実行計画
+// 戻り値       true: 次走の準備可能 false: 系列を中止すべき
+/////////////////////////////////////////////////////////////////////
+bool autoRunFailRun(AutoRunState *state, const AutoRunPlan *plan)
+{
+	if (state == NULL || plan == NULL || !state->seriesActive || !state->currentPlanValid ||
+		plan->runNumber != state->currentRunNumber || plan->requestedMode != state->currentMode)
+	{
+		return false;
+	}
+	// 設定どおりの方式は失敗しても消費し、次走は次の方式へ進む。
+	if (state->currentConsumesSlot) state->nextSlot++;
+	// 緊急停止したDISTANCEを後続のSLIPの元にしない。
+	state->previousMode = AUTO_RUN_MODE_INVALID;
 	state->currentPlanValid = false;
 	return true;
 }
@@ -481,7 +522,7 @@ int16_t autoRunPrimaryLogForHeader(const AutoRunState *state, int16_t currentLog
 	{
 		return 0;
 	}
-	if (state->currentRunNumber == 1U)
+	if (state->currentMode == AUTO_RUN_MODE_PRIMARY)
 	{
 		return currentLogNumber;
 	}
