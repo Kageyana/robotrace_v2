@@ -21,7 +21,13 @@
 #define COURSE_RETURN_STOP_BEFORE_START_MM 150.0F // スタートマーカー手前の停止位置[mm]。マーカーセンサー基準。
 #define COURSE_RETURN_GOAL_ANCHOR_TOL_MM 200.0F // 規定のゴール位置からこの範囲で検出した右マーカーだけで前後位置を補正する[mm]。
 #define COURSE_RETURN_START_JUDGE_S_MM (-250.0F) // 推定位置がこれ以上で検出した右マーカーはスタート通過として中止する[mm]。間の右マーカーは無視する。
-#define COURSE_RETURN_MAX_START_DISTANCE_MM 8000.0F // 帰還を開始する推定位置と進入点の距離上限[mm]。
+// スタート・ゴールゲートは規定で内のり幅400mm、白線上に置かれ、脚は白線から横200mmより外側にある。
+// 移動経路が脚に近い横位置でゲート面（s=0、s=-GOAL_TO_START）を横切るときは、ゲート前後に経由点を置いて外側を回る。
+#define COURSE_RETURN_GATE_CLEAR_N_MM 450.0F // 脚を避けて通る白線からの横距離[mm]。脚の内側200＋脚の太さ約30＋機体の半幅＋横の推定誤差約100。
+#define COURSE_RETURN_GATE_BAND_MM 200.0F // ゲート面からこの前後範囲を脚の範囲とみなす[mm]。前後の推定誤差150＋脚の奥行き。
+#define COURSE_RETURN_GATE_DETOUR_S_MM 300.0F // 経由点を置くゲート面からの前後距離[mm]。GATE_BAND_MMより大きくする。
+#define COURSE_RETURN_WAYPOINT_PASS_MM 50.0F // 経由点を通過したとみなす距離[mm]。
+#define COURSE_RETURN_MAX_START_DISTANCE_MM 8000.0F // 帰還を開始する推定位置から進入点までの経路長の上限[mm]。
 #define COURSE_RETURN_NAV_EXTRA_MM 1000.0F // 進入点までの移動距離上限へ加える余裕[mm]。上限は直線距離×1.5＋本値。
 #define COURSE_RETURN_ARRIVE_MM 20.0F // 進入点到着とみなす距離[mm]。
 

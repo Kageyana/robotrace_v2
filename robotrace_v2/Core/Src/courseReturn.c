@@ -14,6 +14,17 @@
 #define COURSE_RETURN_MOTION_SPEED_MPS 0.03F // 移動指令中とみなす速度指令[m/s]
 #define COURSE_RETURN_MOTION_YAW_DPS 20.0F // 移動指令中とみなす目標角速度[deg/s]
 #define COURSE_RETURN_SWEEP_STEP_TOL_DEG 2.0F // 探索旋回の折返しとみなす方位誤差[deg]
+#define COURSE_RETURN_NAV_POINTS 4U // 移動の目標点数。ゲートを避ける経由点最大3個＋進入点
+
+// 停止位置から進入点までの移動経路。最後の点が進入点。
+typedef struct {
+	float s_mm[COURSE_RETURN_NAV_POINTS];
+	float n_mm[COURSE_RETURN_NAV_POINTS];
+	float restAfter_mm[COURSE_RETURN_NAV_POINTS]; // その点から進入点までの経路長[mm]
+	bool brakeAt[COURSE_RETURN_NAV_POINTS]; // その点の手前で減速する（曲がり角が大きい経由点と進入点）
+	uint8_t count;
+	float length_mm; // 停止位置から進入点までの経路長[mm]
+} CourseReturnRoute;
 
 // 1ms割り込みとメイン処理で共有する。ポーズはTIM6割り込み内だけで更新する。
 static volatile bool tracking = false;          // スタートマーカー基準の自己位置を積分中
@@ -28,7 +39,9 @@ static float yawBoost, speedBoost; // 静止摩擦補正[正規化指令]
 static float speedCommand_mps;   // 加減速制限後の速度指令[m/s]
 static float yawTarget_dps;      // 目標角速度[deg/s]
 static int8_t approachSide;      // 進入側。+1:白線の右、-1:白線の左
-static float approachS_mm, approachN_mm, faceHeading_deg;
+static float faceHeading_deg;
+static CourseReturnRoute navRoute; // 移動経路。開始時に作り、移動中は読むだけ
+static uint8_t navIndex;           // 移動中に向かっている経路点
 static float navTravel_mm, navLimit_mm, phaseTravel_mm;
 static uint32_t elapsedMs, phaseMs, settleMs, stallMs, lineLostMs, stopHoldMs;
 static uint8_t sweepStep;
@@ -403,17 +416,99 @@ void courseReturnUpdatePose1ms(int16_t pulse, float gyroZ_dps)
 	poseHeading_deg += gyroZ_dps * 0.001F;
 }
 /////////////////////////////////////////////////////////////////////
+// モジュール名 gateLegRisk
+// 処理概要     線分がゲート前後の範囲（脚の範囲）を、脚に近い横位置で通るか判定する
+// 引数         s0/n0: 始点[mm]、s1/n1: 終点[mm]、gateS: ゲート面の前後位置[mm]
+// 戻り値       true: 脚に近い位置を通る、false: 範囲を通らないか十分離れている
+/////////////////////////////////////////////////////////////////////
+static bool gateLegRisk(float s0, float n0, float s1, float n1, float gateS)
+{
+	if (s0 == s1) return false; // 前後に動かない移動は経路の終点だけで、進入点はゲートから離れている
+	// 前後の推定誤差と脚の奥行きを含む範囲で、線分の横位置の最小値を求める。
+	const float t0 = (gateS - COURSE_RETURN_GATE_BAND_MM - s0) / (s1 - s0);
+	const float t1 = (gateS + COURSE_RETURN_GATE_BAND_MM - s0) / (s1 - s0);
+	const float tMin = fmaxf(0.0F, fminf(t0, t1));
+	const float tMax = fminf(1.0F, fmaxf(t0, t1));
+	if (tMin > tMax) return false; // 範囲を通らない
+	const float nA = n0 + (n1 - n0) * tMin;
+	const float nB = n0 + (n1 - n0) * tMax;
+	const float minAbsN = (nA * nB <= 0.0F) ? 0.0F : fminf(fabsf(nA), fabsf(nB));
+	return minAbsN < COURSE_RETURN_GATE_CLEAR_N_MM;
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 buildRoute
+// 処理概要     停止位置から進入点までの移動経路を作る。直線がスタート・ゴールゲートの脚の範囲を通る場合は、
+//              ゲート付近からいったん前後に離れ、ゲート面を横切るなら脚より外側の経由点を置く
+// 引数         s/n: 停止位置[mm]、side: 進入側（+1/-1）、targetS/N: 進入点[mm]、route: 作成した経路
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+static void buildRoute(float s, float n, int8_t side, float targetS, float targetN, CourseReturnRoute *route)
+{
+	const float gates[] = {0.0F, -COURSE_RETURN_GOAL_TO_START_MM}; // スタートライン、ゴールライン
+	route->count = 0U;
+	// 進入点は両ゲートの間にあるため、横切るゲートは多くても1つ。
+	for (uint32_t i = 0U; i < sizeof(gates) / sizeof(gates[0]); i++)
+	{
+		if (!gateLegRisk(s, n, targetS, targetN, gates[i])) continue;
+		// 停止位置の側。ゲート面上なら進入点の側とみなす。
+		const float away = (s > gates[i] || (s == gates[i] && targetS > gates[i])) ? 1.0F : -1.0F;
+		const float clearN = (float)side * COURSE_RETURN_GATE_CLEAR_N_MM;
+		const float backS = gates[i] + away * COURSE_RETURN_GATE_DETOUR_S_MM;
+		if (fabsf(s - gates[i]) < COURSE_RETURN_GATE_DETOUR_S_MM)
+		{
+			// ゲート面の近くに止まった場合は、横へ動く前にゲートから前後に離れる。
+			route->s_mm[route->count] = backS;
+			route->n_mm[route->count] = n;
+			route->count++;
+		}
+		if ((s - gates[i]) * (targetS - gates[i]) < 0.0F)
+		{
+			// ゲート面を横切る場合は、脚より外側の横位置でゲートの手前と奥を通る。
+			route->s_mm[route->count] = backS;
+			route->n_mm[route->count] = clearN;
+			route->count++;
+			route->s_mm[route->count] = gates[i] - away * COURSE_RETURN_GATE_DETOUR_S_MM;
+			route->n_mm[route->count] = clearN;
+			route->count++;
+		}
+		break;
+	}
+	route->s_mm[route->count] = targetS;
+	route->n_mm[route->count] = targetN;
+	route->count++;
+
+	// 各点から進入点までの残り経路長を求め、減速と移動距離上限に使う。
+	route->restAfter_mm[route->count - 1U] = 0.0F;
+	for (int32_t i = (int32_t)route->count - 2; i >= 0; i--)
+	{
+		route->restAfter_mm[i] = route->restAfter_mm[i + 1] +
+			hypotf(route->s_mm[i + 1] - route->s_mm[i], route->n_mm[i + 1] - route->n_mm[i]);
+	}
+	route->length_mm = hypotf(route->s_mm[0] - s, route->n_mm[0] - n) + route->restAfter_mm[0];
+
+	// 曲がり角がその場旋回の角度を超える経由点では、手前で減速して行き過ぎを抑える。
+	for (uint32_t i = 0U; i < route->count; i++)
+	{
+		if (i + 1U >= route->count) { route->brakeAt[i] = true; break; }
+		const float fromS = (i == 0U) ? s : route->s_mm[i - 1U];
+		const float fromN = (i == 0U) ? n : route->n_mm[i - 1U];
+		const float inDeg = atan2f(route->n_mm[i] - fromN, route->s_mm[i] - fromS) * COURSE_RETURN_RAD_TO_DEG;
+		const float outDeg = atan2f(route->n_mm[i + 1U] - route->n_mm[i], route->s_mm[i + 1U] - route->s_mm[i]) *
+			COURSE_RETURN_RAD_TO_DEG;
+		route->brakeAt[i] = fabsf(wrapDeg(outDeg - inDeg)) > COURSE_RETURN_PIVOT_ANGLE_DEG;
+	}
+}
+/////////////////////////////////////////////////////////////////////
 // モジュール名 checkStart
-// 処理概要     帰還を開始できるか判定し、進入側と進入点を求める。状態は変更しない
+// 処理概要     帰還を開始できるか判定し、進入側と移動経路を求める。状態は変更しない
 // 引数         stopReason: 緊急停止要因（emergencyStop.hのSTOP_*）
-//              side: 進入側（+1: 横位置正側、-1: 負側）、targetS/N: 進入点[mm]、distance: 進入点までの距離[mm]
+//              side: 進入側（+1: 横位置正側、-1: 負側）、route: 停止位置から進入点までの移動経路
 // 戻り値       COURSE_RETURN_START_OK: 開始可能、その他: 開始しない理由
 /////////////////////////////////////////////////////////////////////
-static CourseReturnStartResult checkStart(uint8_t stopReason, int8_t *side, float *targetS, float *targetN,
-	float *distance)
+static CourseReturnStartResult checkStart(uint8_t stopReason, int8_t *side, CourseReturnRoute *route)
 {
 #if !COURSE_RETURN_ENABLE
-	(void)stopReason; (void)side; (void)targetS; (void)targetN; (void)distance;
+	(void)stopReason; (void)side; (void)route;
 	return COURSE_RETURN_START_DISABLED;
 #else
 	// 完全逸脱は全モード、自己位置喪失（軌跡逸脱）はPATH系の2次走行だけで発生する。
@@ -431,13 +526,12 @@ static CourseReturnStartResult checkStart(uint8_t stopReason, int8_t *side, floa
 	const float s = poseS_mm, n = poseN_mm;
 	const float meanN = (runTravel_mm > 0.0F) ? runSumN_mm2 / runTravel_mm : 0.0F;
 	__set_PRIMASK(primask);
+	if (!isfinite(s) || !isfinite(n)) return COURSE_RETURN_START_TOO_FAR;
 	// コース外側は板の縁が近い場合があるため、軌跡から判定した内側から進入する。
 	*side = (fabsf(meanN) >= COURSE_RETURN_INTERIOR_MIN_MM) ? ((meanN > 0.0F) ? 1 : -1) :
 		((n >= 0.0F) ? 1 : -1);
-	*targetS = COURSE_RETURN_CAPTURE_S_MM;
-	*targetN = (float)*side * COURSE_RETURN_APPROACH_OFFSET_MM;
-	*distance = hypotf(*targetS - s, *targetN - n);
-	if (!isfinite(*distance) || *distance > COURSE_RETURN_MAX_START_DISTANCE_MM)
+	buildRoute(s, n, *side, COURSE_RETURN_CAPTURE_S_MM, (float)*side * COURSE_RETURN_APPROACH_OFFSET_MM, route);
+	if (!isfinite(route->length_mm) || route->length_mm > COURSE_RETURN_MAX_START_DISTANCE_MM)
 		return COURSE_RETURN_START_TOO_FAR;
 	return COURSE_RETURN_START_OK;
 #endif
@@ -451,8 +545,8 @@ static CourseReturnStartResult checkStart(uint8_t stopReason, int8_t *side, floa
 CourseReturnStartResult courseReturnCanBegin(uint8_t stopReason)
 {
 	int8_t side;
-	float targetS, targetN, distance;
-	return checkStart(stopReason, &side, &targetS, &targetN, &distance);
+	CourseReturnRoute route;
+	return checkStart(stopReason, &side, &route);
 }
 /////////////////////////////////////////////////////////////////////
 // モジュール名 courseReturnBegin
@@ -463,19 +557,19 @@ CourseReturnStartResult courseReturnCanBegin(uint8_t stopReason)
 CourseReturnStartResult courseReturnBegin(uint8_t stopReason)
 {
 	int8_t side;
-	float targetS, targetN, distance;
-	const CourseReturnStartResult result = checkStart(stopReason, &side, &targetS, &targetN, &distance);
+	CourseReturnRoute route;
+	const CourseReturnStartResult result = checkStart(stopReason, &side, &route);
 	if (result != COURSE_RETURN_START_OK) return result;
 
 	const uint32_t primask = __get_PRIMASK();
 	powerLineSensors(1); // マーカーセンサーもラインセンサーの位相で点灯する。
 	__disable_irq();
 	approachSide = side;
-	approachS_mm = targetS;
-	approachN_mm = targetN;
+	navRoute = route;
+	navIndex = 0U;
 	faceHeading_deg = (side > 0) ? -90.0F : 90.0F; // 白線へ向かう方向。CW正なので右側からは-90deg。
 	navTravel_mm = 0.0F;
-	navLimit_mm = distance * 1.5F + COURSE_RETURN_NAV_EXTRA_MM;
+	navLimit_mm = route.length_mm * 1.5F + COURSE_RETURN_NAV_EXTRA_MM;
 	elapsedMs = 0U;
 	stallMs = 0U;
 	sweepStep = 0U;
@@ -547,19 +641,34 @@ void courseReturnControl1ms(void)
 	{
 		navTravel_mm += fabsf(distance_mm);
 		if (navTravel_mm > navLimit_mm) { failReturn(COURSE_RETURN_FAIL_NAV_DISTANCE); return; }
-		const float ds = approachS_mm - poseS_mm;
-		const float dn = approachN_mm - poseN_mm;
-		const float remaining = hypotf(ds, dn);
-		const float error = wrapDeg(atan2f(dn, ds) * COURSE_RETURN_RAD_TO_DEG - heading);
+		float remaining, error;
+		for (;;)
+		{
+			const float ds = navRoute.s_mm[navIndex] - poseS_mm;
+			const float dn = navRoute.n_mm[navIndex] - poseN_mm;
+			remaining = hypotf(ds, dn);
+			error = wrapDeg(atan2f(dn, ds) * COURSE_RETURN_RAD_TO_DEG - heading);
+			// ゲートを避ける経由点は止まらずに通過し、同じ周期で次の点へ向かう。
+			if (navIndex + 1U < navRoute.count &&
+				(remaining <= COURSE_RETURN_WAYPOINT_PASS_MM ||
+				(remaining <= 2.0F * COURSE_RETURN_WAYPOINT_PASS_MM && fabsf(error) > 90.0F)))
+			{
+				navIndex++;
+				continue;
+			}
+			break;
+		}
 		// 到着、または到着直前で進入点を通り過ぎたら垂直旋回へ移る。
-		if (remaining <= COURSE_RETURN_ARRIVE_MM ||
-			(remaining <= 4.0F * COURSE_RETURN_ARRIVE_MM && fabsf(error) > 90.0F))
+		if (navIndex + 1U >= navRoute.count && (remaining <= COURSE_RETURN_ARRIVE_MM ||
+			(remaining <= 4.0F * COURSE_RETURN_ARRIVE_MM && fabsf(error) > 90.0F)))
 		{
 			setPhase(COURSE_RETURN_FACE_LINE);
 			outputYaw(0.0F, headingRate(wrapDeg(faceHeading_deg - heading), COURSE_RETURN_YAW_RATE_MAX_DPS));
 			return;
 		}
-		float speed = brakeSpeed(COURSE_RETURN_NAV_SPEED_MPS, remaining);
+		// 減速は、曲がり角の大きい経由点と進入点までの残り経路長で決める。
+		const float brakeRemaining = navRoute.brakeAt[navIndex] ? remaining : remaining + navRoute.restAfter_mm[navIndex];
+		float speed = brakeSpeed(COURSE_RETURN_NAV_SPEED_MPS, brakeRemaining);
 		speed = (fabsf(error) > COURSE_RETURN_PIVOT_ANGLE_DEG) ? 0.0F :
 			speed * cosf(error * COURSE_RETURN_DEG_TO_RAD);
 		outputYaw(speed, headingRate(error, COURSE_RETURN_YAW_RATE_MAX_DPS));
