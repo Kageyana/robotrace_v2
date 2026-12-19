@@ -10,7 +10,7 @@
 //====================================//
 // 座標はスタートマーカー検出時の車軸位置を原点とし、s=その時の機体前方、n=右方向[mm]。
 // 競技規定ではゴールラインはスタートラインの1m後方の同じ直線上にあり、前後25cmも直線。
-#define COURSE_RETURN_ENABLE 1 // 自動帰還[0:無効、1:有効]。対象は完全逸脱（停止5）とPATH系の自己位置喪失（停止7）。
+#define COURSE_RETURN_ENABLED_DEFAULT false // 自動帰還の既定値[false:無効、true:有効]。
 #define COURSE_RETURN_GOAL_TO_START_MM 1000.0F // ゴールマーカーからスタートマーカーまでの距離[mm]。競技規定値。
 #define COURSE_RETURN_CAPTURE_S_MM (-640.0F) // 白線へ垂直に進入する前後位置[mm]。規定コースはゴール～スタート間。自宅コースの曲率変化点(-790)とゴールマーカー(-494)の中間。実機の前後誤差は±150mm程度あり、マーカーは捕捉条件で除く。
 #define COURSE_RETURN_APPROACH_OFFSET_MM 250.0F // 垂直進入を始める白線からの横距離[mm]。内側の別ラインとの余裕と、白線手前の余裕の兼ね合い。
@@ -31,9 +31,9 @@
 #define COURSE_RETURN_NAV_EXTRA_MM 1000.0F // 進入点までの移動距離上限へ加える余裕[mm]。上限は直線距離×1.5＋本値。
 #define COURSE_RETURN_ARRIVE_MM 20.0F // 進入点到着とみなす距離[mm]。
 
-#define COURSE_RETURN_NAV_SPEED_MPS 0.6F // 進入点までの移動速度[m/s]。
-#define COURSE_RETURN_SEEK_SPEED_MPS 0.2F // 白線へ垂直に進入する速度[m/s]。
-#define COURSE_RETURN_TRACE_SPEED_MPS 0.4F // 白線追従の速度[m/s]。
+#define COURSE_RETURN_NAV_SPEED_MPS 1.3F // 進入点までの移動速度[m/s]。
+#define COURSE_RETURN_SEEK_SPEED_MPS 0.6F // 白線へ垂直に進入する速度[m/s]。
+#define COURSE_RETURN_TRACE_SPEED_MPS 0.6F // 白線追従の速度[m/s]。
 #define COURSE_RETURN_ACCEL_MPS2 1.0F // 速度指令の加減速度上限[m/s^2]。1msごとに適用する。
 #define COURSE_RETURN_MIN_SPEED_MPS 0.08F // 停止位置の手前で保つ最低速度[m/s]。極低速で車輪が止まるのを避ける。
 #define COURSE_RETURN_PIVOT_ANGLE_DEG 30.0F // 方位誤差がこれを超える間は前進せず旋回する[deg]。
@@ -116,6 +116,8 @@ typedef enum {
 //====================================//
 // プロトタイプ宣言
 //====================================//
+bool courseReturnIsEnabled(void);
+void courseReturnSetEnabled(bool enabled);
 void courseReturnStartTracking(void);
 void courseReturnStopTracking(void);
 void courseReturnUpdatePose1ms(int16_t pulse, float gyroZ_dps);

@@ -6,6 +6,7 @@
 #include "analysisDisplay.h"
 #include "battery.h"
 #include "control.h"
+#include "courseReturn.h"
 #include "motor.h"
 #include "pathFollower.h"
 #include <inttypes.h>
@@ -96,6 +97,7 @@ static void test_switch(void); 			// タクトスイッチ
 static void test_battery(void);			// バッテリ電圧
 static void test_linesensor(void); 		// ラインセンサ
 static void test_rgbled(void); 			// RGBLED
+static void setup_course_return(void);  // 自動帰還設定
 static void init_sensor_test(const char* title, FontDef font, uint8_t x); // 表示初期化
 
 // センサテストで使用する関数ポインタ型
@@ -116,7 +118,8 @@ static const SensorTest sensorTestTable[] = {
 	{TEST_SWITCH, test_switch}, // タクトスイッチ
 	{TEST_BATTERY, test_battery}, // バッテリ電圧
 	{TEST_LINESENSOR, test_linesensor}, // ラインセンサ
-	{TEST_RGBLED, test_rgbled} // RGBLED
+	{TEST_RGBLED, test_rgbled}, // RGBLED
+	{TEST_COURSE_RETURN, setup_course_return} // 自動帰還設定
 }; // IDと処理の対応テーブル
 
 // 速度パラメータの情報を保持する構造体
@@ -593,6 +596,47 @@ static void test_rgbled(void)
 	testFlags.beforeMotorTest = testFlags.motor_test;
 }
 /////////////////////////////////////////////////////////////////////////////////////
+// モジュール名 setup_course_return
+// 処理概要     自動帰還の有効設定を表示し、中央ボタンを押すたびに切り替えてSDへ保存する
+// 引数         なし
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////////////////////
+static void setup_course_return(void)
+{
+	static bool pushHeld;
+	const bool entering = pattern.sensors != pattern.beforeSensors;
+	const bool pressed = swValTact == SW_PUSH;
+	const bool toggle = !entering && pressed && !pushHeld;
+	pushHeld = pressed;
+	if (!entering && !toggle) return;
+
+	if (entering)
+	{
+		init_sensor_test("Auto Return", Font_7x10, 25);
+		ssd1306_SetCursor(0, 54);
+		ssd1306_printf(Font_6x8, "Push to toggle");
+	}
+
+	const char *status = "";
+	if (!initMSD || !insertSD()) status = "SD unavailable";
+	else if (toggle)
+	{
+		const bool enabled = !courseReturnIsEnabled();
+		if (saveCourseReturnSetting(enabled))
+		{
+			courseReturnSetEnabled(enabled);
+			status = "SD Saved";
+		}
+		else status = "SD write failed";
+	}
+	ssd1306_FillRectangle(0, 29, 127, 51, Black);
+	ssd1306_SetCursor(0, 29);
+	ssd1306_printf(Font_7x10, "%s", courseReturnIsEnabled() ? "ON" : "OFF");
+	ssd1306_SetCursor(0, 43);
+	ssd1306_printf(Font_6x8, "%s", status);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////
 // モジュール名 setup_sensors
 // 処理概要     センサ表示とテストメニューを制御
 // 引数         なし
@@ -608,7 +652,7 @@ static void setup_sensors(void)
 	}
 
         // センサメニューの項目切替（範囲は列挙体で指定）
-        dataTuningLR(&pattern.sensors, 1, TEST_MOTOR, TEST_RGBLED); // センサメニュー項目切替
+        dataTuningLR(&pattern.sensors, 1, TEST_MOTOR, TEST_COURSE_RETURN); // センサメニュー項目切替
 	if (pattern.sensors == TEST_IMU_DEG || pattern.sensors == TEST_IMU_ACCEL)
 	{
 		setADC2Standby(false);

@@ -8,6 +8,7 @@
 #include "autoRun.h"
 #include "logBinary.h"
 #include "courseAnalysis.h"
+#include "courseReturn.h"
 #include "firmware_version.h"
 #include "IMU.h"
 #include "calibrationConstants.h"
@@ -25,6 +26,8 @@
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
+#define FILENAME_COURSE_RETURN PATH_SETTING "course_return.txt"
+
 // MicroSD
 FIL fil_W;
 FIL fil_R;
@@ -562,6 +565,73 @@ static bool writeAutoRunConfigFile(void *context, const char *text, size_t lengt
 AutoRunConfigLoadResult readAutoRunSettings(void)
 {
 	return autoRunLoadConfig(&autoRunState, readAutoRunConfigFile, writeAutoRunConfigFile, NULL);
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 writeCourseReturnSetting
+// 処理概要     FatFsロックを保持した状態で自動帰還設定をASCIIの1バイトで保存する
+// 引数         enabled: trueなら有効、falseなら無効
+// 戻り値       true: 保存成功、false: I/Oエラーまたは書込不足
+/////////////////////////////////////////////////////////////////////
+static bool writeCourseReturnSetting(bool enabled)
+{
+	FIL file;
+	const char value = enabled ? '1' : '0';
+	UINT bytesWritten = 0U;
+	if (f_open(&file, FILENAME_COURSE_RETURN, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return false;
+
+	const FRESULT result = f_write(&file, &value, sizeof(value), &bytesWritten);
+	const bool complete = result == FR_OK && bytesWritten == sizeof(value) && f_tell(&file) == sizeof(value);
+	const FRESULT closeResult = f_close(&file); // 同期を含む
+	return complete && closeResult == FR_OK;
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 readCourseReturnSetting
+// 処理概要     起動時に自動帰還設定を読み込み、欠落・不正値だけを既定値で修復する
+// 引数         なし
+// 戻り値       自動帰還の有効設定。利用できない場合は既定値
+/////////////////////////////////////////////////////////////////////
+bool readCourseReturnSetting(void)
+{
+	if (!sd_fatfs_try_lock()) return COURSE_RETURN_ENABLED_DEFAULT;
+
+	FIL file;
+	char value = '\0';
+	bool enabled = COURSE_RETURN_ENABLED_DEFAULT;
+	FRESULT result = f_open(&file, FILENAME_COURSE_RETURN, FA_OPEN_EXISTING | FA_READ);
+	bool repair = result == FR_NO_FILE;
+	if (result == FR_OK)
+	{
+		UINT bytesRead = 0U;
+		const bool expectedSize = f_size(&file) == sizeof(value);
+		if (expectedSize) result = f_read(&file, &value, sizeof(value), &bytesRead);
+		const FRESULT closeResult = f_close(&file);
+		if (closeResult == FR_OK && result == FR_OK && (!expectedSize || bytesRead == sizeof(value)))
+		{
+			const bool valid = expectedSize && (value == '0' || value == '1');
+			if (valid) enabled = value == '1';
+			repair = !valid;
+		}
+	}
+	if (repair) (void)writeCourseReturnSetting(COURSE_RETURN_ENABLED_DEFAULT);
+	sd_fatfs_unlock();
+	return enabled;
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 saveCourseReturnSetting
+// 処理概要     発進前の設定画面から自動帰還設定をSDへ保存する
+// 引数         enabled: trueなら有効、falseなら無効
+// 戻り値       true: 保存成功、false: SD利用不可または保存失敗
+/////////////////////////////////////////////////////////////////////
+bool saveCourseReturnSetting(bool enabled)
+{
+	if (!initMSD || !insertSD() || !sd_fatfs_try_lock()) return false;
+
+	const bool saved = writeCourseReturnSetting(enabled);
+	sd_fatfs_unlock();
+	return saved;
 }
 
 

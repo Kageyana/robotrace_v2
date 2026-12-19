@@ -58,7 +58,8 @@ typedef enum
 	TEST_SWITCH,          // タクトスイッチ
 	TEST_BATTERY,         // バッテリ電圧
 	TEST_LINESENSOR,      // ラインセンサ
-	TEST_RGBLED           // RGBLED
+	TEST_RGBLED,          // RGBLED
+	TEST_COURSE_RETURN    // 自動帰還設定
 } SensorTestId;
 
 // パターン構造体

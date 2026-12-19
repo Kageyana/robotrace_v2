@@ -417,6 +417,7 @@ void initSystem(void)
 	sendLED();
 
 	// microSD
+	courseReturnSetEnabled(COURSE_RETURN_ENABLED_DEFAULT);
 	autoRunState.configReady = false;
 	autoRunConfigLoadResult = AUTO_RUN_CONFIG_LOAD_IO_ERROR;
 	ssd1306_SetCursor(0, 28);
@@ -443,6 +444,7 @@ void initSystem(void)
 			readShortcutSettings(); // 経路追従・ショートカット設定を取得
 			autoRunConfigLoadResult = readAutoRunSettings(); // オートスタート2～5走目の方式を取得
 			readImuTempCompensation(); // BMI088ジャイロZ温度係数を取得
+			if (initMSD) courseReturnSetEnabled(readCourseReturnSetting());
 
 			if (modeDSP)
 			{

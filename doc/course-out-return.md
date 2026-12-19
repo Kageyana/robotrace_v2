@@ -1,6 +1,12 @@
 # コースアウト後の帰還
 
-完全逸脱（`STOP_LINESENSOR_UNBRIGHT`=5）、またはPATH系2次走行（PATH/SHORTCUT/PATH_CURVE/SHORTCUT_CURVE）の自己位置喪失（`STOP_LOCALIZATION`=7、軌跡逸脱）で緊急停止した後、SDへのログ保存が終わってからスタートマーカー手前の白線上へ自動で戻り、発進待ちへ戻る。帰還する停止ではBLE送信を行わず（画面は`BLE Skipped`）、そのログは後でSDから取り込む。帰還するかどうかは保存の前に、開始条件と同じ判定で決める。調整値は`Core/Inc/courseReturn.h`の「調整パラメータ」が正本。
+自動帰還が有効なときは、完全逸脱（`STOP_LINESENSOR_UNBRIGHT`=5）、またはPATH系2次走行（PATH/SHORTCUT/PATH_CURVE/SHORTCUT_CURVE）の自己位置喪失（`STOP_LOCALIZATION`=7、軌跡逸脱）で緊急停止した後、SDへのログ保存が終わってからスタートマーカー手前の白線上へ自動で戻り、発進待ちへ戻る。帰還する停止ではBLE送信を行わず（画面は`BLE Skipped`）、そのログは後でSDから取り込む。帰還するかどうかは保存の前に、開始条件と同じ判定で決める。調整値は`Core/Inc/courseReturn.h`の「調整パラメータ」が正本。
+
+## 設定
+
+既定値は`OFF`。センサーテスト（`No.4 SENSORS`）で左右ボタンを使って末尾の`Auto Return`を選び、中央ボタンで`ON`と`OFF`を切り替える。SDの`./setting/course_return.txt`へ`0`（無効）または`1`（有効）を改行なしのASCIIで保存する。`SD Saved`の表示で反映を確認できる。SDが利用できない場合や保存が失敗した場合は画面に表示し、現在の設定を維持する。
+
+起動時に保存値を読み込む。ファイルの欠落・不正値は`0`へ修復し、SDが利用できない場合やI/Oエラーの場合は無効で起動する。無効時は緊急停止後の通常のログ処理を行い、リセット待ちへ移る。
 
 ## 前提にした競技規定
 

@@ -26,6 +26,8 @@ typedef struct {
 	float length_mm; // 停止位置から進入点までの経路長[mm]
 } CourseReturnRoute;
 
+static bool courseReturnEnabled = COURSE_RETURN_ENABLED_DEFAULT; // 初期化と発進前の設定画面で更新する
+
 // 1ms割り込みとメイン処理で共有する。ポーズはTIM6割り込み内だけで更新する。
 static volatile bool tracking = false;          // スタートマーカー基準の自己位置を積分中
 static volatile CourseReturnPhase phase = COURSE_RETURN_IDLE;
@@ -350,13 +352,35 @@ static void updateTraceMarker(float distance_mm)
 	// それ以外は規定と異なる位置のゴールマーカー等として無視し、推定位置で止める。
 }
 /////////////////////////////////////////////////////////////////////
+// モジュール名 courseReturnIsEnabled
+// 処理概要     自動帰還の現在設定を取得する
+// 引数         なし
+// 戻り値       true: 有効、false: 無効
+/////////////////////////////////////////////////////////////////////
+bool courseReturnIsEnabled(void)
+{
+	return courseReturnEnabled;
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 courseReturnSetEnabled
+// 処理概要     初期化または発進前の設定画面で自動帰還の有効設定を反映する
+// 引数         enabled: trueなら有効、falseなら無効
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+void courseReturnSetEnabled(bool enabled)
+{
+	courseReturnEnabled = enabled;
+}
+/////////////////////////////////////////////////////////////////////
 // モジュール名 courseReturnStartTracking
-// 処理概要     スタートマーカー検出位置を原点として自己位置の積分を開始する
+// 処理概要     自動帰還が有効ならスタートマーカー検出位置を原点として自己位置の積分を開始する
 // 引数         なし
 // 戻り値       なし
 /////////////////////////////////////////////////////////////////////
 void courseReturnStartTracking(void)
 {
+	if (!courseReturnEnabled) return;
+
 	const uint32_t primask = __get_PRIMASK();
 	__disable_irq();
 	poseS_mm = 0.0F;
@@ -507,10 +531,8 @@ static void buildRoute(float s, float n, int8_t side, float targetS, float targe
 /////////////////////////////////////////////////////////////////////
 static CourseReturnStartResult checkStart(uint8_t stopReason, int8_t *side, CourseReturnRoute *route)
 {
-#if !COURSE_RETURN_ENABLE
-	(void)stopReason; (void)side; (void)route;
-	return COURSE_RETURN_START_DISABLED;
-#else
+	if (!courseReturnEnabled) return COURSE_RETURN_START_DISABLED;
+
 	// 完全逸脱は全モード、自己位置喪失（軌跡逸脱）はPATH系の2次走行だけで発生する。
 	const bool courseOut = stopReason == STOP_LINESENSOR_UNBRIGHT;
 	const bool pathLost = stopReason == STOP_LOCALIZATION && isPathRunMode(optimalTrace);
@@ -534,7 +556,6 @@ static CourseReturnStartResult checkStart(uint8_t stopReason, int8_t *side, Cour
 	if (!isfinite(route->length_mm) || route->length_mm > COURSE_RETURN_MAX_START_DISTANCE_MM)
 		return COURSE_RETURN_START_TOO_FAR;
 	return COURSE_RETURN_START_OK;
-#endif
 }
 /////////////////////////////////////////////////////////////////////
 // モジュール名 courseReturnCanBegin

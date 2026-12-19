@@ -54,6 +54,8 @@ bool insertSD(void);
 bool initMicroSD(void);
 void readImuTempCompensation(void);
 AutoRunConfigLoadResult readAutoRunSettings(void);
+bool readCourseReturnSetting(void);
+bool saveCourseReturnSetting(bool enabled);
 void endTempFile(void);
 bool endLog(void);
 bool logLastPrimaryRouteValid(void);
