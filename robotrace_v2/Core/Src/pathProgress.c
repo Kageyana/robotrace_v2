@@ -12,7 +12,10 @@ typedef struct { float x, y, distance; uint32_t tick; } ProgressSample;
 typedef struct { float x, y; uint16_t index; } ProgressPoint;
 typedef struct { float along, lateral, rotation, mse, information; bool valid, evaluated; } ProgressFit;
 typedef struct { float x, y, rotation; } ProgressTransform;
-typedef struct { float h[3][3], g[3], sum, maximum; uint16_t next; bool active; } ProgressScan;
+typedef struct { float h[3][3], g[3], sum, maximum; uint16_t next; uint8_t unmatched; bool active; } ProgressScan;
+// 対応点が窓の端で欠けても、最小点数だけで必要な移動幅を保証する。
+_Static_assert((PATH_PROGRESS_MIN_POINTS - 1U) * PATH_PROGRESS_SAMPLE_MM >= PATH_PROGRESS_MIN_SPAN_MM,
+    "Matched samples must cover the minimum progress span");
 // 1回の反復を複数周期へ分けるため、履歴点の累計と次点indexを状態として保持する。
 typedef enum
 {
@@ -293,6 +296,13 @@ static ProgressIterationResult progressIterate(const PathWhitePoint *white, cons
                 residual = ex * normalX + ey * normalY;
             }
         }
+        // 投影先のない点だけを除外する。大きな実残差や非有限の入力は欠測に置き換えない。
+        if (best == INFINITY && isfinite(x) && isfinite(y))
+        {
+            scan->unmatched++;
+            if (scan->unmatched <= PATH_PROGRESS_MAX_UNMATCHED &&
+                progress.windowCount >= PATH_PROGRESS_MIN_POINTS + scan->unmatched) continue;
+        }
         if (!isfinite(best) || best > PATH_PROGRESS_INITIAL_RESIDUAL_MM * PATH_PROGRESS_INITIAL_RESIDUAL_MM)
         { progressSetReason(PATH_PROGRESS_MAP_GAP); scan->active = false; return PROGRESS_ITERATION_FAILED; }
         float jacobian[3] = {normalX * progress.tx + normalY * progress.ty,
@@ -310,7 +320,7 @@ static ProgressIterationResult progressIterate(const PathWhitePoint *white, cons
     if (scan->next < progress.windowCount) return PROGRESS_ITERATION_PARTIAL;
     scan->active = false;
     float inverse[3][3];
-    fit->mse = scan->sum / (float)progress.windowCount;
+    fit->mse = scan->sum / (float)(progress.windowCount - scan->unmatched);
     fit->information = 0.0f;
     fit->evaluated = true;
     if (!progressInverse(scan->h, inverse)) { progressSetReason(PATH_PROGRESS_UNOBSERVABLE); return PROGRESS_ITERATION_FAILED; }

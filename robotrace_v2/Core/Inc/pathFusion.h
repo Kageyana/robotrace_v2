@@ -13,6 +13,11 @@
 #define PATH_FUSION_BACKGROUND 400U // 全経路モードの白線重心から差し引く背景[正規化AD値]。
 #define PATH_FUSION_ACTIVE_TH 800U // 明部として数える閾値[正規化AD値]。
 #define PATH_FUSION_MAX_WIDTH 5U // 単一の白線として許可する連続した明部数[個]。
+#define PATH_FUSION_MIN_WEIGHT 1200U // 通常の白線観測に必要な背景除去後の重み合計[正規化AD値]。
+#define PATH_FUSION_MAP_MIN_WEIGHT 1000U // 一次地図だけで前後点の検査に回す弱い単一白線の下限[正規化AD値]。
+#define PATH_FUSION_MAP_WEAK_CAPACITY 8U // 一次の20mm区間で保持する弱い観測数[件]。5mm記録の標準4件に余裕を持たせる。
+#define PATH_FUSION_MAP_MIDPOINT_MAX_MM 3.0f // 弱い実測点と前後の通常観測の中点との許容距離[mm]。
+#define PATH_FUSION_MAP_SPAN_TOLERANCE_MM 10.0f // 前後の通常観測間の距離に許す経路2区間分からの差[mm]。
 #define PATH_FUSION_WHITE_FORWARD_POINTS 4U // 白線観測地図の前方位相探索[点]。センサーの前方距離は地図に含む。
 #define PATH_FUSION_WHITE_SAMPLE_MAX_MM 20.0f // 一次の白線観測を割り当てる車軸経路点との距離上限[mm]。
 #define PATH_FUSION_RESIDUAL_CLIP_MM 15.0f // 任意の直接方位補正に使用する白線残差の飽和値[mm]。
@@ -39,7 +44,7 @@
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
-#define PATH_WHITE_MAP_VERSION 2U // 既存の周期観測をゴール延長区間へ割り当てる白線地図版。
+#define PATH_WHITE_MAP_VERSION 4U // 前後の通常観測の中点に最も近い弱信号の実測点を選ぶ版。
 #define PATH_FUSION_ESTIMATOR_VERSION 3U // 位置・方位・gyroずれを同じ有効gainで更新する推定器版。
 
 typedef struct
@@ -59,6 +64,8 @@ typedef struct
 //====================================//
 bool pathFusionSenseLine(const uint16_t values[10], const float lateralMm[10],
     const float forwardMm[10], PathFusionLine *line);
+bool pathFusionSenseMapLine(const uint16_t values[10], const float lateralMm[10],
+    const float forwardMm[10], PathFusionLine *line, bool *weak);
 float pathFusionPeriod(const float *intervalMm, uint8_t count);
 bool pathFusionLoopPoint(const RoutePoint *source, const uint16_t *arcMm,
     uint16_t count, float periodMm, float progressMm, float *xMm, float *yMm);

@@ -14,6 +14,7 @@
 #define PATH_PROGRESS_HISTORY_COUNT 20U // 距離標本の保持上限[個]。静的RAMのみ使用する。
 #define PATH_PROGRESS_SAMPLE_MM 22.0f // 別の新鮮な観測を保持する最小移動量[mm]。
 #define PATH_PROGRESS_MIN_POINTS 16U // 形状照合に必要な実履歴点の下限[個]。保持上限まで待たない。
+#define PATH_PROGRESS_MAX_UNMATCHED 2U // 1反復で線分内に投影できず除外できる履歴点の上限[個]。対応済み16点は必須。
 #define PATH_PROGRESS_MIN_SPAN_MM 330.0f // 形状照合に必要な履歴窓の最小移動量[mm]。
 #define PATH_PROGRESS_HISTORY_MAX_MS 550U // 最古の観測を許可する時間[ms]。窓の実点数を基準にする。
 #define PATH_PROGRESS_POINTS_PER_STEP 10U // 各1msで処理する履歴点の上限[個]。反復を複数周期へ分割する。
@@ -42,7 +43,7 @@
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
-#define PATH_PROGRESS_POLICY_VERSION 3U
+#define PATH_PROGRESS_POLICY_VERSION 4U
 
 typedef enum
 {

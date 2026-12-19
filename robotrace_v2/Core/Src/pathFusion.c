@@ -15,13 +15,14 @@
 //====================================//
 
 /////////////////////////////////////////////////////////////////////
-// モジュール名 pathFusionSenseLine
-// 処理概要     背景を除いた重心を求め、4個までの単一白線を観測する
-// 引数         values: 正規化値, lateralMm/forwardMm: 素子座標[mm], line: 観測出力
-// 戻り値       true: 単一白線として有効 false: 不明瞭
+// モジュール名 pathFusionSenseMapLine
+// 処理概要     単一白線の重心を求め、一次地図用に限り弱い観測を仮採用する
+// 引数         values: 正規化値, lateralMm/forwardMm: 素子座標[mm], line: 重心[mm]
+//              weak: 前後点の検査を要する場合trueを出力。NULL時は通常観測だけを許可
+// 戻り値       true: 重心を取得 false: 不明瞭
 /////////////////////////////////////////////////////////////////////
-bool pathFusionSenseLine(const uint16_t values[10], const float lateralMm[10],
-    const float forwardMm[10], PathFusionLine *line)
+bool pathFusionSenseMapLine(const uint16_t values[10], const float lateralMm[10],
+    const float forwardMm[10], PathFusionLine *line, bool *weak)
 {
     uint8_t active = 0U, clusters = 0U;
     bool previous = false;
@@ -39,11 +40,25 @@ bool pathFusionSenseLine(const uint16_t values[10], const float lateralMm[10],
         lateral += (float)weight * lateralMm[i];
         forward += (float)weight * forwardMm[i];
     }
-    if (clusters != 1U || active == 0U || active > PATH_FUSION_MAX_WIDTH || sum < 1200U)
+    if (clusters != 1U || active == 0U || active > PATH_FUSION_MAX_WIDTH ||
+        sum < (weak ? PATH_FUSION_MAP_MIN_WEIGHT : PATH_FUSION_MIN_WEIGHT))
         return false;
+    if (weak) *weak = sum < PATH_FUSION_MIN_WEIGHT;
     line->lateralMm = lateral / (float)sum;
     line->forwardMm = forward / (float)sum;
     return true;
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 pathFusionSenseLine
+// 処理概要     走行中は通常の信号強度を満たす単一白線だけを使う
+// 引数         values: 正規化値, lateralMm/forwardMm: 素子座標[mm], line: 重心[mm]
+// 戻り値       true: 単一白線として有効 false: 不明瞭
+/////////////////////////////////////////////////////////////////////
+bool pathFusionSenseLine(const uint16_t values[10], const float lateralMm[10],
+    const float forwardMm[10], PathFusionLine *line)
+{
+    return pathFusionSenseMapLine(values, lateralMm, forwardMm, line, NULL);
 }
 
 /////////////////////////////////////////////////////////////////////

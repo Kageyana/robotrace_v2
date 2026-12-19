@@ -28,6 +28,14 @@
 #define PATH_FLAG_CORRIDOR_APPLIED            0x02U
 #define PATH_FLAG_CROSS_STRAIGHT              0x04U
 #define PATH_FLAG_CORRIDOR_EXCLUDED           0x08U
+// 一次読込中だけ品質値の上位ビットで弱い実測点を区別し、通常観測を常に優先する。
+#define PATH_WHITE_WEAK_SAMPLE                0x8000U
+
+typedef struct
+{
+    PathWhitePoint samples[PATH_FUSION_MAP_WEAK_CAPACITY];
+    uint16_t index, count;
+} PathWeakWhiteCandidates;
 
 typedef struct
 {
@@ -1222,6 +1230,114 @@ static void pathMarkCrossStraight(float startMm, float endMm)
 }
 
 /////////////////////////////////////////////////////////////////////
+// モジュール名 pathSelectWeakWhiteSample
+// 処理概要     後続区間の読込完了後、前後の通常観測の中点に最も近い実測点を仮登録する
+// 引数         pending: 1区間の弱い白線候補（座標[mm]、品質値は車軸距離[0.1mm]+1）
+// 戻り値       なし。クロス保護域を含む最終検査は一次読込完了後に行う
+/////////////////////////////////////////////////////////////////////
+static void pathSelectWeakWhiteSample(const PathWeakWhiteCandidates *pending)
+{
+    uint16_t i = pending->index;
+    if (pending->count == 0U || pending->count > PATH_FUSION_MAP_WEAK_CAPACITY ||
+        i == 0U || i + 1U >= routeCount || whiteRoute[i].valid != 0U) return;
+    const PathWhitePoint *left = &whiteRoute[i - 1U], *right = &whiteRoute[i + 1U];
+    if (!left->valid || !right->valid || ((left->valid | right->valid) & PATH_WHITE_WEAK_SAMPLE)) return;
+    float midX = 0.5f * (left->x_mm + right->x_mm);
+    float midY = 0.5f * (left->y_mm + right->y_mm);
+    const PathWhitePoint *best = NULL;
+    float bestSquared = INFINITY;
+    for (uint16_t k = 0U; k < pending->count; k++)
+    {
+        const PathWhitePoint *sample = &pending->samples[k];
+        float dx = sample->x_mm - midX, dy = sample->y_mm - midY;
+        float squared = dx * dx + dy * dy;
+        if (!best || squared < bestSquared || (squared == bestSquared && sample->valid < best->valid))
+        {
+            best = sample;
+            bestSquared = squared;
+        }
+    }
+    if (best)
+    {
+        whiteRoute[i] = *best;
+        whiteRoute[i].valid |= PATH_WHITE_WEAK_SAMPLE;
+    }
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 pathCollectWhiteSample
+// 処理概要     通常観測は車軸最近点を登録し、弱い観測だけを後続区間の確定まで保留する
+// 引数         row: 一次ログの観測と位置[mm]・方位[deg]、pending: 1区間の候補
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+static void pathCollectWhiteSample(const LogSourceRow *row, PathWeakWhiteCandidates *pending)
+{
+    uint16_t point = (uint16_t)(routeCount - 1U);
+    if (pending->count && point > pending->index + 1U)
+    {
+        pathSelectWeakWhiteSample(pending);
+        pending->count = 0U;
+    }
+    PathFusionLine measured;
+    bool weak;
+    if (!isfinite(row->imuAngleZ) ||
+        !pathFusionSenseMapLine(row->lineSensors, pathSensorLateralMm, pathSensorForwardMm, &measured, &weak))
+        return;
+    // 左隣が通常観測の区間だけを保持するため、隣接2区間の弱い候補は同時に必要ない。
+    if (weak && (whiteRoute[point].valid || point == 0U || !whiteRoute[point - 1U].valid ||
+        (whiteRoute[point - 1U].valid & PATH_WHITE_WEAK_SAMPLE))) return;
+    float distance = pathPointDistance(row->x, row->y, lineRoute[point].x_mm, lineRoute[point].y_mm);
+    if (!isfinite(distance) || distance > PATH_FUSION_WHITE_SAMPLE_MAX_MM) return;
+    uint16_t quality = (uint16_t)lroundf(distance * 10.0f) + 1U;
+    if (whiteRoute[point].valid && quality >= whiteRoute[point].valid) return;
+    float heading = row->imuAngleZ * DEG2RAD;
+    PathWhitePoint sample = {
+        pathFloatToInt16(row->x + measured.lateralMm * cosf(heading) + measured.forwardMm * sinf(heading)),
+        pathFloatToInt16(row->y - measured.lateralMm * sinf(heading) + measured.forwardMm * cosf(heading)), quality};
+    if (!weak)
+    {
+        whiteRoute[point] = sample;
+        if (pending->index == point) pending->count = 0U;
+        return;
+    }
+    pending->index = point;
+    if (pending->count < PATH_FUSION_MAP_WEAK_CAPACITY)
+        pending->samples[pending->count++] = sample;
+    else
+        pending->count = PATH_FUSION_MAP_WEAK_CAPACITY + 1U; // 全候補を比較できない区間は欠測扱い。
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 pathValidateWeakWhiteSamples
+// 処理概要     クロス範囲確定後に通常観測で挟まれた孤立弱信号だけを検査する
+// 引数         なし（一次の白線地図[mm]と保護域を参照）
+// 戻り値       なし。不採用点は無効化し、採用点は実測座標のまま残す
+/////////////////////////////////////////////////////////////////////
+static void pathValidateWeakWhiteSamples(void)
+{
+    for (uint16_t i = 0U; i < routeCount; i++)
+    {
+        PathWhitePoint *point = &whiteRoute[i];
+        if ((point->valid & PATH_WHITE_WEAK_SAMPLE) == 0U) continue;
+        PathWhitePoint measured = *point;
+        measured.valid &= ~PATH_WHITE_WEAK_SAMPLE;
+        *point = (PathWhitePoint){0};
+        if (i == 0U || i + 1U >= routeCount ||
+            ((routeFlags[i - 1U] | routeFlags[i] | routeFlags[i + 1U]) & PATH_FLAG_CROSS_STRAIGHT) != 0U)
+            continue;
+        const PathWhitePoint *left = &whiteRoute[i - 1U], *right = &whiteRoute[i + 1U];
+        // 連続する弱信号は先頭で右隣が仮採用のため失格し、以後も左隣が無効になる。
+        if (!left->valid || !right->valid || (right->valid & PATH_WHITE_WEAK_SAMPLE) != 0U) continue;
+        float span = pathPointDistance(left->x_mm, left->y_mm, right->x_mm, right->y_mm);
+        if (fabsf(span - 2.0f * PATH_ROUTE_SPACING_MM) > PATH_FUSION_MAP_SPAN_TOLERANCE_MM) continue;
+        float midX = 0.5f * (left->x_mm + right->x_mm);
+        float midY = 0.5f * (left->y_mm + right->y_mm);
+        if (pathPointDistance(measured.x_mm, measured.y_mm, midX, midY) <= PATH_FUSION_MAP_MIDPOINT_MAX_MM)
+            *point = measured;
+    }
+}
+
+/////////////////////////////////////////////////////////////////////
 // モジュール名 routeBuildFromLogImpl
 // 処理概要     一次走行ログから20mm間隔の再走行経路を生成する
 // 引数         logNumber:ログ番号, shortcutLevel:短縮レベル
@@ -1272,6 +1388,7 @@ static int16_t routeBuildFromLogImpl(int logNumber, uint8_t shortcutLevel, uint8
         float fusedX = 0.0f, fusedY = 0.0f, accumulated = 0.0f;
         float lastX = 0.0f, lastY = 0.0f, previousPulse = 0.0f;
         uint32_t parsedRows = 0U;
+        PathWeakWhiteCandidates pending = {0};
         float previousCrossArc = 0.0f, previousCrossHeading = 0.0f;
         float loopIntervals[8];
         uint8_t loopIntervalCount = 0U;
@@ -1300,24 +1417,7 @@ static int16_t routeBuildFromLogImpl(int logNumber, uint8_t shortcutLevel, uint8
                 pathMarkCrossStraight(crossStartMm, crossEndMm);
                 inCross = false;
             }
-            if (isfinite(row.imuAngleZ))
-            {
-                PathFusionLine measured;
-                if (pathFusionSenseLine(row.lineSensors, pathSensorLateralMm, pathSensorForwardMm, &measured))
-                {
-                    uint16_t point = (uint16_t)(routeCount - 1U);
-                    float distance = pathPointDistance(x, y, lineRoute[point].x_mm, lineRoute[point].y_mm);
-                    uint16_t quality = (uint16_t)lroundf(fminf(distance, 1000.0f) * 10.0f) + 1U;
-                    if (distance <= PATH_FUSION_WHITE_SAMPLE_MAX_MM &&
-                        (whiteRoute[point].valid == 0U || quality < whiteRoute[point].valid))
-                    {
-                        float heading = row.imuAngleZ * DEG2RAD;
-                        whiteRoute[point] = (PathWhitePoint){
-                            pathFloatToInt16(x + measured.lateralMm * cosf(heading) + measured.forwardMm * sinf(heading)),
-                            pathFloatToInt16(y - measured.lateralMm * sinf(heading) + measured.forwardMm * cosf(heading)), quality};
-                    }
-                }
-            }
+            pathCollectWhiteSample(&row, &pending);
             if (row.courseMarker > 0 && row.courseMarker <= 3 &&
                 row.courseMarker != previousSourceMarker)
             {
@@ -1362,6 +1462,8 @@ static int16_t routeBuildFromLogImpl(int logNumber, uint8_t shortcutLevel, uint8
             routeCount++;
         }
         if (routeCount < 2U) { resultCode = -11; goto failed; }
+        pathSelectWeakWhiteSample(&pending);
+        pathValidateWeakWhiteSamples();
         {
             float period = pathFusionPeriod(loopIntervals, loopIntervalCount);
             // drive側の小数座標は半径確定まで保持し、その後だけ整数経路へ切り替える。

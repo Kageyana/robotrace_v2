@@ -86,7 +86,7 @@ _Static_assert((PATH_ROUTE_MAX_POINTS - PATH_GOAL_RESERVED_POINTS - 1U) * PATH_R
 
 // ライン観測と自己位置補正。判定周期は1ms。SDの補正係数は従来の5ms基準を維持する。
 #define PATH_SENSOR_ACTIVE_TH                 800U // 明部として数える各ラインセンサーの閾値[正規化AD値]。
-#define PATH_SENSOR_MIN_SUM                   1200U // ライン観測を有効とする全センサー値の合計下限[正規化AD値の合計]。
+#define PATH_SENSOR_MIN_SUM                   PATH_FUSION_MIN_WEIGHT // 通常観測の背景除去後の重み合計下限[正規化AD値]。
 #define PATH_SENSOR_MAX_CLUSTER_WIDTH         3U // 単一ラインとして許可する連続した明部の最大幅[センサー数]。
 #define PATH_SENSOR_FOV_MM                    35.0f // ライン位置補正を許可する予測横偏差の絶対値上限[mm]。
 #define PATH_LINE_MATCH_BACK_POINTS           2U // ライン観測と照合する最近傍点より後方の探索幅[点数]。
