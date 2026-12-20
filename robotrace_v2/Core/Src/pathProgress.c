@@ -46,7 +46,7 @@ PathProgressLog pathProgressLog;
 // プロトタイプ宣言
 //====================================//
 static void progressScanReset(void);
-static void progressCancel(void);
+static void progressCancelMatch(void);
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 progressSetReason
@@ -88,14 +88,14 @@ static void progressClearHistory(void)
 }
 
 ///////////////////////////////////////////////////////////////////
-// モジュール名 progressCancel
-// 処理概要     進行中の照合と未適用の補正先だけを取り消し、観測履歴は保持する
+// モジュール名 progressCancelMatch
+// 処理概要     進行中の照合と2回確認用の候補を取り消し、観測履歴と受理済み補正先を保持する
 // 引数         なし
 // 戻り値       なし
 ///////////////////////////////////////////////////////////////////
-static void progressCancel(void)
+static void progressCancelMatch(void)
 {
-    progress.solving = progress.candidateValid = progress.goalValid = false;
+    progress.solving = progress.candidateValid = false;
     progress.diagnostics.matchValid = 0U;
     progressScanReset();
 }
@@ -359,7 +359,7 @@ static void progressTransformPoint(ProgressTransform transform, float x, float y
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 progressFinish
-// 処理概要     別解を拒否し、連続した照合が一致した場合だけ補正先を受理する
+// 処理概要     連続した照合が一致した場合に補正先を受理し、別解や不一致で破棄する
 // 引数         input: 最新の位置と経路接線
 // 戻り値       なし
 /////////////////////////////////////////////////////////////////////
@@ -401,7 +401,7 @@ static void progressFinish(const PathProgressInput *input)
     progress.diagnostics.lastRms_mm = sqrtf(fit.mse);
     progress.diagnostics.lastInformation = fit.information;
     progress.diagnostics.matchValid = 1U;
-    // 受理した補正先と同じ寿命で候補も扱うが、2回確認の待ち受けは100msまでとする。
+    // 2回確認用の候補は受理済み補正先と別に、100msまで待ち受ける。
     if (progress.candidateValid && progress.tick - progress.candidateTick <= PATH_PROGRESS_CANDIDATE_MAX_MS)
     {
         float oldX, oldY, newX, newY;
@@ -424,12 +424,13 @@ static void progressFinish(const PathProgressInput *input)
 rejected:
     progress.diagnostics.rejected++;
     if (pathProgressLog.rejected < UINT16_MAX) pathProgressLog.rejected++;
-    progress.candidateValid = progress.goalValid = false;
+    progress.candidateValid = false;
+    if (progress.diagnostics.reason == PATH_PROGRESS_AMBIGUOUS) progress.goalValid = false;
 }
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 progressStep1ms
-// 処理概要     観測の保持と分割反復を行い、経路接線方向だけの補正候補を返す
+// 処理概要     観測の保持と分割反復を行い、有効な補正先への経路接線方向の補正候補を返す
 // 引数         input: 位置・新鮮な白線観測, white: 白線地図, arcMm: 弧長[mm],
 //              flags: 保護域, count: 地図点数, blockedFlags: 照合禁止フラグ
 // 戻り値       前後方向の補正候補[mm/1ms]。位置へ適用した量は別途記録する。
@@ -443,14 +444,16 @@ static float progressStep1ms(const PathProgressInput *input, const PathWhitePoin
         !isfinite(input->poseX_mm) || !isfinite(input->poseY_mm) || !isfinite(input->heading_rad) ||
         !isfinite(input->tangent_rad) || !progress.predictionValid)
     { progressClearHistory(); progressSetReason(PATH_PROGRESS_DISABLED); return 0.0f; }
+    if (progress.goalValid && progress.tick - progress.goalTick > PATH_PROGRESS_GOAL_MAX_MS)
+        progress.goalValid = false;
     // 白線観測の有効性を1回だけ評価し、白線無効の継続時間を先に更新する。
     const bool lineUsable = input->lineValid && isfinite(input->lateral_mm) && isfinite(input->forward_mm);
     if (lineUsable) progress.invalidMs = 0U;
     else if (progress.invalidMs < PATH_PROGRESS_INVALID_CLEAR_MS) progress.invalidMs++;
-    // 白線欠測中は照合と適用を止め、欠測が10ms続いた時点で履歴も破棄する。
+    // 短い白線欠測では適用を休止し、欠測が10ms続いた時点で履歴と補正先を破棄する。
     if (!lineUsable)
     {
-        progressCancel();
+        progressCancelMatch();
         if (progress.invalidMs >= PATH_PROGRESS_INVALID_CLEAR_MS) progressClearHistory();
         progressSetReason(PATH_PROGRESS_NO_LINE);
         return 0.0f;
@@ -475,7 +478,7 @@ static float progressStep1ms(const PathProgressInput *input, const PathWhitePoin
         // 開始できなくても30ms間隔を維持するため、試みた時点で更新する。
         progress.lastEvaluation = progress.tick;
         if (!progressStart(input, arcMm, flags, count, blockedFlags))
-        { progressSetReason(PATH_PROGRESS_COLLECTING); progress.goalValid = false; }
+            progressSetReason(PATH_PROGRESS_COLLECTING);
     }
     if (progress.solving)
     {
@@ -498,12 +501,12 @@ static float progressStep1ms(const PathProgressInput *input, const PathWhitePoin
             }
         }
     }
-    if (!progress.goalValid || progress.tick - progress.goalTick > PATH_PROGRESS_GOAL_MAX_MS) return 0.0f;
+    if (!progress.goalValid) return 0.0f;
     float x, y;
     progressTransformPoint(progress.goal, progress.odomX, progress.odomY, &x, &y);
     float along = (x - input->poseX_mm) * sinf(input->tangent_rad) + (y - input->poseY_mm) * cosf(input->tangent_rad);
-    if (!isfinite(along) || fabsf(along) >= PATH_PROGRESS_MAX_ALONG_MM) { progress.goalValid = false; return 0.0f; }
-    if (fabsf(along) <= PATH_PROGRESS_DEADBAND_MM) return 0.0f;
+    if (!isfinite(along) || fabsf(along) >= PATH_PROGRESS_MAX_ALONG_MM || fabsf(along) <= PATH_PROGRESS_DEADBAND_MM)
+    { progress.goalValid = false; return 0.0f; }
     return fminf(PATH_PROGRESS_STEP_MAX_MM, fmaxf(-PATH_PROGRESS_STEP_MAX_MM, along));
 }
 

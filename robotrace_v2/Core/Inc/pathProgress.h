@@ -34,16 +34,16 @@
 #define PATH_PROGRESS_AMBIGUITY_MSE_MM2 1.0f // 別解を棄却しきれない平均二乗残差の差[mm^2]。
 #define PATH_PROGRESS_CONFIRM_MM 6.0f // 別時点で行った連続照合の補正先の許容差[mm]。重なる履歴を独立観測とは数えない。
 #define PATH_PROGRESS_CONFIRM_HEADING_RAD 0.03490659f // 連続照合の方位差上限[rad]（2deg）。
-#define PATH_PROGRESS_GOAL_MAX_MS 60U // 受理した補正先を使用できる時間[ms]。
+#define PATH_PROGRESS_GOAL_MAX_MS 300U // 受理した補正先の適用時間[ms]。0.5mm/msで60mmを補正する120msに余裕を持たせる。
 #define PATH_PROGRESS_CANDIDATE_MAX_MS 100U // 2回確認で次の照合を待ち受けできる時間[ms]。超過時は確認をやり直す。
-#define PATH_PROGRESS_STEP_MAX_MM 0.1f // 1msあたり前後位置補正上限[mm]。白線補正全体の0.2mm上限も守る。
-#define PATH_PROGRESS_DEADBAND_MM 2.0f // 地図の整数丸め等による微小な前後補正を保留する幅[mm]。
-#define PATH_PROGRESS_INVALID_CLEAR_MS 10U // 有効な白線観測なしで履歴を破棄する時間[ms]。
+#define PATH_PROGRESS_STEP_MAX_MM 0.5f // 1msあたりの前後位置補正上限[mm]。法線と合わせた上限はPATH_LINE_TOTAL_CORRECTION_MAX_MM。
+#define PATH_PROGRESS_DEADBAND_MM 2.0f // 地図の整数丸め等を考慮し、前後位置補正を完了とする幅[mm]。
+#define PATH_PROGRESS_INVALID_CLEAR_MS 10U // 有効な白線観測なしで履歴と補正先を破棄する時間[ms]。
 
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
-#define PATH_PROGRESS_POLICY_VERSION 4U
+#define PATH_PROGRESS_POLICY_VERSION 5U
 
 typedef enum
 {

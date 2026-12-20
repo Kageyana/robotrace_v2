@@ -92,7 +92,8 @@ _Static_assert((PATH_ROUTE_MAX_POINTS - PATH_GOAL_RESERVED_POINTS - 1U) * PATH_R
 #define PATH_LINE_MATCH_BACK_POINTS           2U // ライン観測と照合する最近傍点より後方の探索幅[点数]。
 #define PATH_LINE_MATCH_FORWARD_POINTS        4U // ライン観測と照合する最近傍点より前方の探索幅[点数]。
 #define PATH_LINE_MATCH_RESIDUAL_MAX_MM        30.0f // 自己位置補正を許可するライン観測残差の上限[mm]。
-#define PATH_LINE_POSITION_CORRECTION_MAX_MM    PATH_FUSION_POSITION_STEP_MAX_MM // 1msあたりの位置補正上限[mm/更新]。
+#define PATH_LINE_POSITION_CORRECTION_MAX_MM    PATH_FUSION_POSITION_STEP_MAX_MM // 1msあたりの法線位置補正上限[mm]。
+#define PATH_LINE_TOTAL_CORRECTION_MAX_MM       0.55f // 法線と前後を合わせた1msあたりの位置補正上限[mm]。法線0.2mmと前後0.5mmの合成長を目安とする。
 #define PATH_LINE_HEADING_CORRECTION_MAX_DEG    0.02f // 1msあたりの方位補正上限[deg/更新]。従来の0.1deg/5ms相当。
 
 //====================================//

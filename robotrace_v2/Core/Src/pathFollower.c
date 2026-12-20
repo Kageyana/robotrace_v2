@@ -1821,7 +1821,7 @@ static float pathCurvatureAtArcWindow(uint16_t nearest, float windowMm, float me
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 pathFollowerUpdateTarget1ms
-// 処理概要     最新自己位置から経路との偏差、目標速度と操舵角速度を更新する
+// 処理概要     白線で位置を補正し、経路との偏差、目標速度と操舵角速度を更新する
 // 引数         なし
 // 戻り値       なし
 /////////////////////////////////////////////////////////////////////
@@ -1939,8 +1939,8 @@ void pathFollowerUpdateTarget1ms(void)
 	float progressCorrectionMm = pathProgressStep1ms(&progressInput, whiteRoute,
 		driveRouteArcMm, routeFlags, routeCount,
 		PATH_FLAG_CORRIDOR_RESERVED | PATH_FLAG_CROSS_STRAIGHT);
-	// 先に適用した法線補正を優先し、全白線補正の0.2mm/1ms以内に収める。
-	float remainingCorrectionMm = fmaxf(0.0f, PATH_LINE_POSITION_CORRECTION_MAX_MM -
+	// 先に適用した法線補正を優先し、全白線補正の0.55mm/1msから残りを割り当てる。
+	float remainingCorrectionMm = fmaxf(0.0f, PATH_LINE_TOTAL_CORRECTION_MAX_MM -
 		hypotf(pathPose.x_mm - correctionStartX, pathPose.y_mm - correctionStartY));
 	progressCorrectionMm = fminf(remainingCorrectionMm,
 		fmaxf(-remainingCorrectionMm, progressCorrectionMm));
@@ -1956,13 +1956,13 @@ void pathFollowerUpdateTarget1ms(void)
 	float totalCorrectionY = pathPose.y_mm - correctionStartY;
 	float totalCorrection = hypotf(totalCorrectionX, totalCorrectionY);
 	float correctionScale = 1.0f;
-	if (totalCorrection > PATH_LINE_POSITION_CORRECTION_MAX_MM)
+	if (totalCorrection > PATH_LINE_TOTAL_CORRECTION_MAX_MM)
 	{
-		float scale = PATH_LINE_POSITION_CORRECTION_MAX_MM / totalCorrection;
+		float scale = PATH_LINE_TOTAL_CORRECTION_MAX_MM / totalCorrection;
 		correctionScale = scale;
 		pathPose.x_mm = correctionStartX + totalCorrectionX * scale;
 		pathPose.y_mm = correctionStartY + totalCorrectionY * scale;
-		totalCorrection = PATH_LINE_POSITION_CORRECTION_MAX_MM;
+		totalCorrection = PATH_LINE_TOTAL_CORRECTION_MAX_MM;
 	}
 	pathLogPoseCorrection_um = (uint16_t)lroundf(totalCorrection * 1000.0f);
 	pathProgressRecordApplied(progressCorrectionMm * correctionScale);
