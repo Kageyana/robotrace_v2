@@ -36,6 +36,7 @@ static void resetSeriesState(AutoRunState *state)
 	state->currentRunNumber = 0U;
 	state->previousMode = AUTO_RUN_MODE_INVALID;
 	state->currentMode = AUTO_RUN_MODE_INVALID;
+	state->currentSpeedSet = AUTO_RUN_SPEED_SET_SCREEN;
 	state->firstLogNumber = 0;
 	state->previousLogNumber = 0;
 	state->slipSourceLogNumber = 0;
@@ -101,6 +102,39 @@ static bool parseMode(const char *text, size_t length, AutoRunMode *mode)
 }
 
 /////////////////////////////////////////////////////////////////////
+// モジュール名 isPathMode
+// 処理概要     PATH系の速度群を使う方式か判定する
+// 引数         mode: 走行方式
+// 戻り値       true: PATH/SHORTCUT/PATH_CURVE/SHORTCUT_CURVE false: その他
+/////////////////////////////////////////////////////////////////////
+static bool isPathMode(AutoRunMode mode)
+{
+	return mode == AUTO_RUN_MODE_PATH || mode == AUTO_RUN_MODE_SHORTCUT ||
+		mode == AUTO_RUN_MODE_PATH_CURVE || mode == AUTO_RUN_MODE_SHORTCUT_CURVE;
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 parseSpeedSet
+// 処理概要     速度群名（PATHまたはMAX）を列挙値へ変換する
+// 引数         text: 速度群名, length: 文字数, speedSet: 変換結果
+// 戻り値       true: 変換成功 false: 未対応の速度群名
+/////////////////////////////////////////////////////////////////////
+static bool parseSpeedSet(const char *text, size_t length, AutoRunSpeedSet *speedSet)
+{
+	if (length == 4U && memcmp(text, "PATH", 4U) == 0)
+	{
+		*speedSet = AUTO_RUN_SPEED_SET_PATH;
+		return true;
+	}
+	if (length == 3U && memcmp(text, "MAX", 3U) == 0)
+	{
+		*speedSet = AUTO_RUN_SPEED_SET_MAX;
+		return true;
+	}
+	return false;
+}
+
+/////////////////////////////////////////////////////////////////////
 // モジュール名 trimField
 // 処理概要     CSVフィールド両端の空白とタブを除外する
 // 引数         start: 開始位置, end: 終端位置
@@ -121,12 +155,16 @@ static void trimField(const char **start, const char **end)
 /////////////////////////////////////////////////////////////////////
 // モジュール名 autoRunParseConfig
 // 処理概要     オートスタート方式設定を検証して走行番号ごとに割り当てる
-// 引数         text: 設定ファイル本文, modes: 走行2～5の方式格納先
+//              各行は「走行番号,方式」またはPATH系方式だけ「走行番号,方式,速度群(PATH/MAX)」
+// 引数         text: 設定ファイル本文, modes: 走行2～5の方式格納先,
+//              speedSets: 走行2～5の速度群指定の格納先（NULLなら格納しない）。省略した行はSCREEN
 // 戻り値       true: 全設定が有効 false: 欠落・不正・依存関係違反
 /////////////////////////////////////////////////////////////////////
-bool autoRunParseConfig(const char *text, AutoRunMode modes[AUTO_RUN_CONFIG_SLOT_COUNT])
+bool autoRunParseConfig(const char *text, AutoRunMode modes[AUTO_RUN_CONFIG_SLOT_COUNT],
+	AutoRunSpeedSet speedSets[AUTO_RUN_CONFIG_SLOT_COUNT])
 {
 	AutoRunMode parsed[AUTO_RUN_CONFIG_SLOT_COUNT] = {AUTO_RUN_MODE_INVALID};
+	AutoRunSpeedSet parsedSpeedSets[AUTO_RUN_CONFIG_SLOT_COUNT] = {AUTO_RUN_SPEED_SET_SCREEN};
 	bool seen[AUTO_RUN_CONFIG_SLOT_COUNT] = {false};
 	const char *line;
 
@@ -146,6 +184,7 @@ bool autoRunParseConfig(const char *text, AutoRunMode modes[AUTO_RUN_CONFIG_SLOT
 		const char *modeEnd;
 		unsigned long runNumber;
 		AutoRunMode mode;
+		AutoRunSpeedSet speedSet = AUTO_RUN_SPEED_SET_SCREEN;
 
 		while (*lineEnd != '\0' && *lineEnd != '\n' && *lineEnd != '\r')
 		{
@@ -157,14 +196,20 @@ bool autoRunParseConfig(const char *text, AutoRunMode modes[AUTO_RUN_CONFIG_SLOT
 		}
 
 		comma = memchr(line, ',', (size_t)(lineEnd - line));
-		if (comma == NULL || memchr(comma + 1, ',', (size_t)(lineEnd - comma - 1)) != NULL)
+		if (comma == NULL)
+		{
+			return false;
+		}
+		// 3番目の項目（速度群）は省略できる。4項目以上は不正
+		const char *speedComma = memchr(comma + 1, ',', (size_t)(lineEnd - comma - 1));
+		if (speedComma != NULL && memchr(speedComma + 1, ',', (size_t)(lineEnd - speedComma - 1)) != NULL)
 		{
 			return false;
 		}
 		runStart = line;
 		runEnd = comma;
 		modeStart = comma + 1;
-		modeEnd = lineEnd;
+		modeEnd = (speedComma != NULL) ? speedComma : lineEnd;
 		trimField(&runStart, &runEnd);
 		trimField(&modeStart, &modeEnd);
 		if (runStart == runEnd || (runEnd - runStart) != 1 || *runStart < '2' || *runStart > '5')
@@ -176,6 +221,17 @@ bool autoRunParseConfig(const char *text, AutoRunMode modes[AUTO_RUN_CONFIG_SLOT
 		{
 			return false;
 		}
+		if (speedComma != NULL)
+		{
+			const char *speedStart = speedComma + 1;
+			const char *speedEnd = lineEnd;
+			trimField(&speedStart, &speedEnd);
+			// 速度群はPATH系方式だけ指定できる
+			if (!isPathMode(mode) || !parseSpeedSet(speedStart, (size_t)(speedEnd - speedStart), &speedSet))
+			{
+				return false;
+			}
+		}
 
 		unsigned int slot = (unsigned int)runNumber - 2U;
 		if (seen[slot])
@@ -184,6 +240,7 @@ bool autoRunParseConfig(const char *text, AutoRunMode modes[AUTO_RUN_CONFIG_SLOT
 		}
 		seen[slot] = true;
 		parsed[slot] = mode;
+		parsedSpeedSets[slot] = speedSet;
 
 		if (*lineEnd == '\r' && lineEnd[1] == '\n')
 		{
@@ -215,16 +272,21 @@ bool autoRunParseConfig(const char *text, AutoRunMode modes[AUTO_RUN_CONFIG_SLOT
 		}
 	}
 	memcpy(modes, parsed, sizeof(parsed));
+	if (speedSets != NULL)
+	{
+		memcpy(speedSets, parsedSpeedSets, sizeof(parsedSpeedSets));
+	}
 	return true;
 }
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 autoRunFormatConfig
 // 処理概要     オートスタート方式設定を走行番号順のCSV文字列にする
-// 引数         modes: 方式配列, buffer: 出力先, capacity: 出力容量, length: 出力長
-// 戻り値       true: 変換成功 false: 方式または容量が不正
+// 引数         modes: 方式配列, speedSets: 速度群指定（NULLなら全行省略）, buffer: 出力先, capacity: 出力容量, length: 出力長
+// 戻り値       true: 変換成功 false: 方式・速度群または容量が不正
 /////////////////////////////////////////////////////////////////////
-bool autoRunFormatConfig(const AutoRunMode modes[AUTO_RUN_CONFIG_SLOT_COUNT], char *buffer, size_t capacity, size_t *length)
+bool autoRunFormatConfig(const AutoRunMode modes[AUTO_RUN_CONFIG_SLOT_COUNT],
+	const AutoRunSpeedSet speedSets[AUTO_RUN_CONFIG_SLOT_COUNT], char *buffer, size_t capacity, size_t *length)
 {
 	static const char *modeNames[AUTO_RUN_CONFIG_SLOT_COUNT] = {"DISTANCE", "SLIP", "PATH", "SHORTCUT"};
 	char text[AUTO_RUN_CONFIG_TEXT_CAPACITY];
@@ -252,7 +314,18 @@ bool autoRunFormatConfig(const AutoRunMode modes[AUTO_RUN_CONFIG_SLOT_COUNT], ch
 		{
 			return false;
 		}
-		int written = snprintf(text + used, sizeof(text) - used, "%u,%s\n", slot + 2U, name);
+		const AutoRunSpeedSet speedSet = (speedSets != NULL) ? speedSets[slot] : AUTO_RUN_SPEED_SET_SCREEN;
+		if (speedSet != AUTO_RUN_SPEED_SET_SCREEN && !isPathMode(modes[slot]))
+		{
+			return false;
+		}
+		int written;
+		if (speedSet == AUTO_RUN_SPEED_SET_PATH || speedSet == AUTO_RUN_SPEED_SET_MAX)
+			written = snprintf(text + used, sizeof(text) - used, "%u,%s,%s\n", slot + 2U, name, autoRunSpeedSetName(speedSet));
+		else if (speedSet == AUTO_RUN_SPEED_SET_SCREEN)
+			written = snprintf(text + used, sizeof(text) - used, "%u,%s\n", slot + 2U, name);
+		else
+			return false;
 		if (written < 0 || (size_t)written >= sizeof(text) - used)
 		{
 			return false;
@@ -278,6 +351,7 @@ AutoRunConfigLoadResult autoRunLoadConfig(AutoRunState *state, AutoRunConfigRead
 {
 	char text[AUTO_RUN_CONFIG_TEXT_CAPACITY];
 	AutoRunMode modes[AUTO_RUN_CONFIG_SLOT_COUNT];
+	AutoRunSpeedSet speedSets[AUTO_RUN_CONFIG_SLOT_COUNT];
 	size_t length = 0U;
 	AutoRunConfigReadResult readResult;
 
@@ -311,9 +385,10 @@ AutoRunConfigLoadResult autoRunLoadConfig(AutoRunState *state, AutoRunConfigRead
 		else
 		{
 			text[length] = '\0';
-			if (autoRunParseConfig(text, modes))
+			if (autoRunParseConfig(text, modes, speedSets))
 			{
 				memcpy(state->modeByRun, modes, sizeof(modes));
+				memcpy(state->speedSetByRun, speedSets, sizeof(speedSets));
 				state->configReady = true;
 				resetSeriesState(state);
 				return AUTO_RUN_CONFIG_LOAD_READY;
@@ -328,9 +403,14 @@ AutoRunConfigLoadResult autoRunLoadConfig(AutoRunState *state, AutoRunConfigRead
 	}
 
 	autoRunSetDefaults(modes);
+	for (unsigned int slot = 0U; slot < AUTO_RUN_CONFIG_SLOT_COUNT; slot++)
+	{
+		speedSets[slot] = AUTO_RUN_SPEED_SET_SCREEN; // 既定値は速度群を指定しない
+	}
 	memcpy(state->modeByRun, modes, sizeof(modes));
+	memcpy(state->speedSetByRun, speedSets, sizeof(speedSets));
 	if (writeConfig == NULL ||
-		!autoRunFormatConfig(modes, text, sizeof(text), &length) ||
+		!autoRunFormatConfig(modes, speedSets, text, sizeof(text), &length) ||
 		!writeConfig(context, text, length))
 	{
 		resetSeriesState(state);
@@ -358,6 +438,23 @@ const char *autoRunModeName(AutoRunMode mode)
 	case AUTO_RUN_MODE_SHORTCUT: return "SHORTCUT";
 	case AUTO_RUN_MODE_PATH_CURVE: return "PATH_CURVE";
 	case AUTO_RUN_MODE_SHORTCUT_CURVE: return "SHORTCUT_CURVE";
+	default: return "INVALID";
+	}
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 autoRunSpeedSetName
+// 処理概要     速度群指定に対応する設定ファイル・ログ用文字列を取得する
+// 引数         speedSet: 速度群指定
+// 戻り値       速度群名文字列（PATH、MAX、SCREEN）
+/////////////////////////////////////////////////////////////////////
+const char *autoRunSpeedSetName(AutoRunSpeedSet speedSet)
+{
+	switch (speedSet)
+	{
+	case AUTO_RUN_SPEED_SET_PATH: return "PATH";
+	case AUTO_RUN_SPEED_SET_MAX: return "MAX";
+	case AUTO_RUN_SPEED_SET_SCREEN: return "SCREEN";
 	default: return "INVALID";
 	}
 }
@@ -402,7 +499,7 @@ void autoRunAbortSeries(AutoRunState *state)
 /////////////////////////////////////////////////////////////////////
 bool autoRunPrepareRun(AutoRunState *state, uint8_t runNumber, AutoRunPlan *plan)
 {
-	AutoRunPlan prepared = {0U, AUTO_RUN_MODE_INVALID, 0, 0};
+	AutoRunPlan prepared = {0U, AUTO_RUN_MODE_INVALID, 0, 0, AUTO_RUN_SPEED_SET_SCREEN};
 	bool consumesSlot = false;
 
 	if (state == NULL || plan == NULL || !state->configReady || runNumber < 1U || runNumber > 5U)
@@ -433,6 +530,7 @@ bool autoRunPrepareRun(AutoRunState *state, uint8_t runNumber, AutoRunPlan *plan
 			return false;
 		}
 		prepared.requestedMode = state->modeByRun[state->nextSlot];
+		prepared.speedSet = state->speedSetByRun[state->nextSlot];
 		prepared.primaryLogNumber = state->firstLogNumber;
 		consumesSlot = true;
 		if (prepared.requestedMode == AUTO_RUN_MODE_SLIP)
@@ -445,6 +543,7 @@ bool autoRunPrepareRun(AutoRunState *state, uint8_t runNumber, AutoRunPlan *plan
 			{
 				// 直前のDISTANCEが緊急停止した場合は、SLIPの前にDISTANCEをやり直す。SLIPは次走へ残す。
 				prepared.requestedMode = AUTO_RUN_MODE_DISTANCE;
+				prepared.speedSet = AUTO_RUN_SPEED_SET_SCREEN; // DISTANCEは画面のDISTANCE群を使う。PATH系の速度群指定は使わない
 				consumesSlot = false;
 			}
 		}
@@ -453,6 +552,7 @@ bool autoRunPrepareRun(AutoRunState *state, uint8_t runNumber, AutoRunPlan *plan
 	*plan = prepared;
 	state->currentRunNumber = runNumber;
 	state->currentMode = prepared.requestedMode;
+	state->currentSpeedSet = prepared.speedSet;
 	state->currentPrimaryLogNumber = prepared.primaryLogNumber;
 	state->slipSourceLogNumber = prepared.slipSourceLogNumber;
 	state->currentConsumesSlot = consumesSlot;

@@ -510,7 +510,7 @@ static int16_t readLogDistanceProgress(int logNumber,
 					PPAD[numD].ROC = sortROC[copyCount / 2];
 				}
 
-				PPAD[numD].boostSpeed = asignVelocity(PPAD[numD].ROC); // 曲率半径から目標速度を計算する
+				PPAD[numD].boostSpeed = asignVelocity(SPEED_TABLE_DISTANCE, PPAD[numD].ROC); // 曲率半径から目標速度を計算する
 
 				// 前区間と同じ曲率半径なら直線区間数を加算する
 				if (numD >= 1 && PPAD[numD].ROC == PPAD[numD - 1].ROC)
@@ -596,12 +596,14 @@ static int16_t readLogDistanceProgress(int logNumber,
 				if (!isfinite(curvature)) continue;
 				float radius = curvature > 1.0f / ROC_STRAIGHT_TH ? 1.0f / curvature : ROC_STRAIGHT_MAX;
 				PPAD[idx].ROC = (int16_t)lroundf(radius);
-				PPAD[idx].boostSpeed = asignVelocity(PPAD[idx].ROC);
+				PPAD[idx].boostSpeed = asignVelocity(SPEED_TABLE_DISTANCE, PPAD[idx].ROC);
 			}
 			applyDecelLeadToPpad((int16_t)numD); // 曲率半径の変化に応じて減速開始位置を手前へ移す
 
-			// 目標速度配列を整形し、加減速を制限する
+			// 目標速度配列を整形し、DISTANCE系の加減速度で制限する
 			float acceleration, elapsedTime, dv, dl;
+			const float distAccele = fmaxf(0.0f, tgtParam.distAcceleF);	// 加速度[m/s^2]
+			const float distDecele = fmaxf(0.0f, tgtParam.distAcceleD);	// 減速度[m/s^2]
 
 			// 解析区間長をmmからmへ変換する
 			dl = (float)CALCDISTANCE / 1000;
@@ -618,9 +620,9 @@ static int16_t readLogDistanceProgress(int logNumber,
 				}
 				elapsedTime = fabsf(dl / dv);		// 区間時間[s]
 				acceleration = dv / elapsedTime;	// 区間の速度差から計算した加速度[m/s^2]
-				if (acceleration > MACHINEACCELE)
+				if (acceleration > distAccele)
 				{
-					PPAD[idx].boostSpeed = PPAD[idx - 1].boostSpeed + (MACHINEACCELE * dl);
+					PPAD[idx].boostSpeed = PPAD[idx - 1].boostSpeed + (distAccele * dl);
 				}
 			}
 
@@ -634,9 +636,9 @@ static int16_t readLogDistanceProgress(int logNumber,
 				}
 				elapsedTime = fabsf(dl / dv);
 				acceleration = dv / elapsedTime;
-				if (acceleration > MACHINEDECREACE)
+				if (acceleration > distDecele)
 				{
-					PPAD[idx].boostSpeed = PPAD[idx + 1].boostSpeed + (MACHINEDECREACE * dl);
+					PPAD[idx].boostSpeed = PPAD[idx + 1].boostSpeed + (distDecele * dl);
 				}
 			}
 
@@ -1104,40 +1106,43 @@ cleanup:
 /////////////////////////////////////////////////////////////////////
 // モジュール名 asignVelocity
 // 処理概要     曲率半径に応じた目標速度を割り当てる
-// 引数         ROC: 曲率半径[mm]
+// 引数         table: 使用する曲率別速度表（DISTANCE系・PATH群・PATH系最高速度群）, ROC: 曲率半径[mm]
 // 戻り値       目標速度[m/s]
 /////////////////////////////////////////////////////////////////////
-float asignVelocity(int16_t ROC)
+float asignVelocity(SpeedTableId table, int16_t ROC)
 {
-	int16_t absROC;
+	// 曲率半径の区分ごとに、DISTANCE系・PATH群・PATH系最高速度群の速度を並べる
+#define SPEED_TABLE_PICK(distMember, pathMember, maxMember) \
+	((table == SPEED_TABLE_PATH_MAX) ? tgtParam.maxMember : \
+	((table == SPEED_TABLE_PATH) ? tgtParam.pathMember : tgtParam.distMember))
+	const int16_t absROC = (int16_t)abs(ROC);
 	float ret;
 
-	absROC = abs(ROC);
-	if (absROC > 1500)
-		ret = tgtParam.bstStraight;
-	if (absROC <= 1500)
-		ret = tgtParam.bst1500;
-	if (absROC <= 1300)
-		ret = tgtParam.bst1300;
-	if (absROC <= 1000)
-		ret = tgtParam.bst1000;
-	if (absROC <= 800)
-		ret = tgtParam.bst800;
-	if (absROC <= 700)
-		ret = tgtParam.bst700;
-	if (absROC <= 600)
-		ret = tgtParam.bst600;
-	if (absROC <= 500)
-		ret = tgtParam.bst500;
-	if (absROC <= 400)
-		ret = tgtParam.bst400;
-	if (absROC <= 300)
-		ret = tgtParam.bst300;
-	if (absROC <= 200)
-		ret = tgtParam.bst200;
 	if (absROC <= 100)
-		ret = tgtParam.bst100;
-
+		ret = SPEED_TABLE_PICK(bst100, pathBst100, maxBst100);
+	else if (absROC <= 200)
+		ret = SPEED_TABLE_PICK(bst200, pathBst200, maxBst200);
+	else if (absROC <= 300)
+		ret = SPEED_TABLE_PICK(bst300, pathBst300, maxBst300);
+	else if (absROC <= 400)
+		ret = SPEED_TABLE_PICK(bst400, pathBst400, maxBst400);
+	else if (absROC <= 500)
+		ret = SPEED_TABLE_PICK(bst500, pathBst500, maxBst500);
+	else if (absROC <= 600)
+		ret = SPEED_TABLE_PICK(bst600, pathBst600, maxBst600);
+	else if (absROC <= 700)
+		ret = SPEED_TABLE_PICK(bst700, pathBst700, maxBst700);
+	else if (absROC <= 800)
+		ret = SPEED_TABLE_PICK(bst800, pathBst800, maxBst800);
+	else if (absROC <= 1000)
+		ret = SPEED_TABLE_PICK(bst1000, pathBst1000, maxBst1000);
+	else if (absROC <= 1300)
+		ret = SPEED_TABLE_PICK(bst1300, pathBst1300, maxBst1300);
+	else if (absROC <= 1500)
+		ret = SPEED_TABLE_PICK(bst1500, pathBst1500, maxBst1500);
+	else
+		ret = SPEED_TABLE_PICK(bstStraight, pathBstStraight, maxBstStraight);
+#undef SPEED_TABLE_PICK
 	return ret;
 }
 /////////////////////////////////////////////////////////////////////

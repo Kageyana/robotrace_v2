@@ -21,10 +21,12 @@
 #define CONTROL_IRQ_PREEMPT_PRIORITY 3U // TIM6の運転時優先度。TIM3(1)/ADC DMA(2)の取得窓を優先し、起動時にCubeMX初期値0から切り替える。
 
 // 速度パラメータの既定値。有効なSD設定値を優先する。
+// 曲率別速度はDISTANCE系（bst*）・PATH群（pathBst*）・PATH系最高速度群（maxBst*）で同じ既定値を使う。
 #define PARAM_SEARCH 1.0F // 一次走行の速度の既定値[m/s]。
 #define PARAM_STOP 0.8F // ゴール後の停止動作に使う速度の既定値[m/s]。
-#define PARAM_SHORTCUT 0.5F // SHORTCUT走行の速度上限の既定値[m/s]。
-#define PARAM_PATH_REPLAY 1.0F // PATH走行の速度上限の既定値[m/s]。
+#define PARAM_SHORTCUT 0.5F // 未使用（旧SHORTCUT速度上限）。targetSpeeds.txtの旧形式の保存位置を保つための既定値[m/s]。
+#define PARAM_PATH_REPLAY 1.0F // 未使用（旧PATH速度上限）。targetSpeeds.txtの旧形式の保存位置を保つための既定値[m/s]。
+#define PARAM_PATH_SPEED_SET 0.0F // PATH系4方式で使う速度群の既定値。0: PATH群、1: PATH系最高速度群。
 #define PARAM_BOOST_STRAIGHT 2.8F // 直線区間の速度の既定値[m/s]。
 #define PARAM_BOOST_1500 2.6F // 曲率半径1500mmの区間の速度の既定値[m/s]。
 #define PARAM_BOOST_1300 2.4F // 曲率半径1300mmの区間の速度の既定値[m/s]。

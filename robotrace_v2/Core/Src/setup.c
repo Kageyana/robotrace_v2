@@ -10,6 +10,7 @@
 #include "motor.h"
 #include "pathFollower.h"
 #include <inttypes.h>
+#include <stdio.h>
 #include <stdint.h>
 //====================================//
 // グローバル変数の宣言、定義
@@ -139,7 +140,34 @@ static const SpeedParamInfo speedParamTable[] = {
     {label, &tgtParam.member, step, minimum, maximum, unit},
     SPEED_PARAM_FIELDS(SPEED_PARAM_UI)
 #undef SPEED_PARAM_UI
-}; // 速度パラメータの対応テーブル
+}; // 速度パラメータの対応テーブル（SpeedParamIndex順）
+
+// 速度設定画面の群ごとの項目番号（speedParamTableの添字）
+#define SPEED_UI_INDEX(member) (uint8_t)SPEED_PARAM_##member,
+static const uint8_t speedUiCommonItems[] = {SPEED_PARAM_UI_COMMON(SPEED_UI_INDEX)};
+static const uint8_t speedUiDistanceItems[] = {SPEED_PARAM_UI_DISTANCE(SPEED_UI_INDEX)};
+static const uint8_t speedUiPathItems[] = {SPEED_PARAM_UI_PATH(SPEED_UI_INDEX)};
+static const uint8_t speedUiPathMaxItems[] = {SPEED_PARAM_UI_PATH_MAX(SPEED_UI_INDEX)};
+#undef SPEED_UI_INDEX
+
+// 速度設定画面の群情報を保持する構造体
+typedef struct
+{
+	const char *name; // 群の表示名
+	const uint8_t *items; // speedParamTableの添字
+	uint8_t count; // 項目数
+} SpeedUiGroupInfo;
+
+// 速度設定画面の群一覧（共通・DISTANCE系・PATH群・PATH系最高速度群）
+static const SpeedUiGroupInfo speedUiGroups[] = {
+	{"COMMON", speedUiCommonItems, (uint8_t)(sizeof(speedUiCommonItems) / sizeof(speedUiCommonItems[0]))},
+	{"DISTANCE", speedUiDistanceItems, (uint8_t)(sizeof(speedUiDistanceItems) / sizeof(speedUiDistanceItems[0]))},
+	{"PATH", speedUiPathItems, (uint8_t)(sizeof(speedUiPathItems) / sizeof(speedUiPathItems[0]))},
+	{"PATH MAX", speedUiPathMaxItems, (uint8_t)(sizeof(speedUiPathMaxItems) / sizeof(speedUiPathMaxItems[0]))},
+};
+_Static_assert(sizeof(speedUiCommonItems) + sizeof(speedUiDistanceItems) + sizeof(speedUiPathItems) +
+	sizeof(speedUiPathMaxItems) == TARGET_SPEED_PARAM_COUNT - SPEED_PARAM_UNUSED_COUNT,
+	"every used speed parameter must belong to one UI group");
 
 // maxLevelだけuint8_tのためvalueをNULLとし、一時int16_tを介して編集する。
 typedef struct
@@ -220,40 +248,74 @@ static void setup_shortcut_param(void)
 }
 ///////////////////////////////////////////////////////////////////////////////////////
 // モジュール名 setup_speed_param
-// 処理概要     速度パラメータ調整
+// 処理概要     速度パラメータ調整。左右で「Grp」と群内の項目を選び、上下で群または値を変える
 // 引数         なし
 // 戻り値       なし
 ///////////////////////////////////////////////////////////////////////////////////////
 static void setup_speed_param(void)
 {
-	static uint8_t beforePparam = 0; // 前回のパラメータ項目を保持
+	static int16_t speedGroup = 0; // 選択中の群（speedUiGroupsの添字）
+	static int16_t previousGroup = -1; // 前回描画した群
+	static int16_t previousItem = -1; // 前回描画した選択項目
+	static float previousValue = 0.0F; // 前回描画した値
+	const int16_t groupCount = (int16_t)(sizeof(speedUiGroups) / sizeof(speedUiGroups[0]));
+	const bool pageChanged = pattern.display != pattern.beforeHex;
 
-	if (pattern.display != pattern.beforeHex)
+	if (pageChanged)
 	{
-		// 切替時に実行
-		ssd1306_printf(Font_6x8, "Parameter");
+		ssd1306_printf(Font_6x8, "Speed param");
 	}
 
-	dataTuningLR(&pattern.parameter1, 1, 1, sizeof(speedParamTable) / sizeof(speedParamTable[0])); // パラメータ項目切替
+	// parameter1は1で群選択、2以降で群内の項目を選ぶ
+	const SpeedUiGroupInfo *group = &speedUiGroups[speedGroup];
+	if (pattern.parameter1 < 1 || pattern.parameter1 > (int16_t)group->count + 1) pattern.parameter1 = 1;
+	dataTuningLR(&pattern.parameter1, 1, 1, (int16_t)group->count + 1);
 
-	if (beforePparam != pattern.parameter1)
+	if (pattern.parameter1 == 1)
+	{
+		dataTuningUD(&speedGroup, 1, 0, groupCount - 1);
+		group = &speedUiGroups[speedGroup];
+	}
+	const uint8_t itemNumber = (pattern.parameter1 >= 2) ? (uint8_t)(pattern.parameter1 - 1) : 1U; // 群内の項目番号[1～count]
+	const SpeedParamInfo *info = &speedParamTable[group->items[itemNumber - 1U]];
+	if (pattern.parameter1 >= 2)
+	{
+		dataTuningUDF(info->value, info->step, info->min, info->max);
+	}
+	const float value = *info->value;
+
+	// 連続DMAは表示バッファを直接読むため、無変更時は消去も再描画もしない。
+	const bool layoutChanged = pageChanged || previousGroup != speedGroup || previousItem != pattern.parameter1;
+	if (layoutChanged)
 	{
 		ssd1306_FillRectangle(0, 16, 127, 63, Black);
+		ssd1306_SetCursor(0, 18);
+		if (pattern.parameter1 == 1) ssd1306_printfB(Font_6x8, "Grp:%s", group->name);
+		else ssd1306_printf(Font_6x8, "Grp:%s", group->name);
+		ssd1306_SetCursor(0, 30);
+		ssd1306_printf(Font_6x8, "%d/%d %s", itemNumber, group->count, info->label);
+		ssd1306_SetCursor(0, 54);
+		ssd1306_printf(Font_6x8, pattern.parameter1 == 1 ? "L/R:item U/D:group" : "L/R:item U/D:value");
 	}
-
-	// 選択番号に対応する速度パラメータを処理
-	for (uint8_t i = 0; i < sizeof(speedParamTable) / sizeof(speedParamTable[0]); i++)
+	if (layoutChanged || previousValue != value)
 	{
-		if (pattern.parameter1 == i + 1)
+		char text[22];
+		if (info->value == &tgtParam.pathSpeedSet)
+			snprintf(text, sizeof(text), "%s", value >= 0.5F ? "MAX" : "PATH"); // PATH系4方式で使う群
+		else
+			snprintf(text, sizeof(text), "%.*f %s", info->step < 1.0F ? 1 : 0, (double)value, info->unit);
+		// 短い数値へ変わった際の残像は空白で消し、本文全体を消去しない。
+		ssd1306_SetCursor(0, 42);
+		ssd1306_printf(Font_6x8, "%-21s", pattern.parameter1 >= 2 ? "" : text);
+		if (pattern.parameter1 >= 2)
 		{
-			dataTuningUDF(speedParamTable[i].value, speedParamTable[i].step, speedParamTable[i].min, speedParamTable[i].max);
-			ssd1306_SetCursor(0, 24);
-			ssd1306_printf(Font_6x8, "%s:%3g%s", speedParamTable[i].label, *speedParamTable[i].value, speedParamTable[i].unit);
-			break;
+			ssd1306_SetCursor(0, 42);
+			ssd1306_printfB(Font_6x8, "%s", text); // 編集中の値は反転表示する
 		}
 	}
-
-	beforePparam = pattern.parameter1; // 選択項目を記録
+	previousGroup = speedGroup;
+	previousItem = pattern.parameter1;
+	previousValue = value;
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////

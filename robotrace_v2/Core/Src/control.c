@@ -38,7 +38,7 @@ static uint32_t goalStopStartTick = 0U; // ゴール確認時刻[ms]。減速傾
 uint8_t autoStart = 0;				// 5走を自動で開始する
 int16_t autoStartAnalyze = 0; 		// 自動走行で使用するログの解析番号
 
-static AutoRunPlan autoRunCurrentPlan = {0U, AUTO_RUN_MODE_INVALID, 0, 0};
+static AutoRunPlan autoRunCurrentPlan = {0U, AUTO_RUN_MODE_INVALID, 0, 0, AUTO_RUN_SPEED_SET_SCREEN};
 static AutoRunConfigLoadResult autoRunConfigLoadResult = AUTO_RUN_CONFIG_LOAD_IO_ERROR;
 bool stateCrossLine = false;		// クロスライン検出状態
 float rocrun = 2000;		// 曲率半径計算用変数
@@ -1641,7 +1641,7 @@ void setEncoderVal(void)
 }
 ///////////////////////////////////////////////////////////////////////////
 // モジュール名 writeTgtspeeds
-// 処理概要     共通定義の保存順で19項目の速度パラメータをSDへ記録する
+// 処理概要     共通定義の保存順で34項目の速度パラメータをSDへ記録する
 // 引数         なし
 // 戻り値       なし
 ///////////////////////////////////////////////////////////////////////////
@@ -1729,6 +1729,17 @@ void readTgtspeeds(void)
 	{
 		repair = true;
 	}
+
+	// 旧19項目のファイルでは、PATH系の曲率別速度へ共用していた保存値を引き継ぐ。
+#define SPEED_PARAM_INHERIT(member, source) \
+	if (!present[SPEED_PARAM_##member] && present[SPEED_PARAM_##source]) \
+	{ \
+		values[SPEED_PARAM_##member] = values[SPEED_PARAM_##source]; \
+		present[SPEED_PARAM_##member] = true; \
+		repair = true; \
+	}
+	SPEED_PARAM_INHERIT_FIELDS(SPEED_PARAM_INHERIT)
+#undef SPEED_PARAM_INHERIT
 
 	repair = sdRepairSparseSettings(values, present, defaults,
 		minimums, maximums, TARGET_SPEED_PARAM_COUNT) || repair;

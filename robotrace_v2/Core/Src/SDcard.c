@@ -956,6 +956,7 @@ static void logBuildMetadata(void)
 	}
 	setLogHeaderStr("routeSourceLog", pathRouteSourceLog());
 	setLogHeaderStr("shortcutLevel", pathRouteShortcutLevel());
+	if (isPathRunMode(runLogMode)) setLogHeaderStr("pathSpeedSetUsed", pathRouteSpeedSet()); // 0: PATH群、1: PATH系最高速度群
 	setLogHeaderStrF("emcStop", emcStop);
 	setLogHeaderStr("sgMarkerAtLogEnd", (int32_t)SGmarker);
 	setLogHeaderStr("encRightMarkerAtLogEnd_p", encRightMarker);
@@ -978,6 +979,31 @@ static void logBuildMetadata(void)
 	setLogHeaderStr("logDistanceTargetMm", (int32_t)LOG_DISTANCE_MM);
 
 	// 速度・加減速設定
+	// メタデータは4096B未満に収める必要があるため、全群は出力しない。
+	// この走行の計画で使った曲率別速度表と加減速度を、旧形式と同じキー名で出力する。
+	// DISTANCE/SLIP/一次はDISTANCE群、PATH系は計画時に選んだPATH群またはPATH系最高速度群。
+	{
+		static const struct
+		{
+			char *key; // メタデータのキー名
+			int16_t radiusMm; // asignVelocity()へ渡す区分の曲率半径[mm]
+		} speedKeys[] = {
+			{"tgtParam.bstStraight", INT16_MAX}, {"tgtParam.bst1500", 1500}, {"tgtParam.bst1300", 1300},
+			{"tgtParam.bst1000", 1000}, {"tgtParam.bst800", 800}, {"tgtParam.bst700", 700},
+			{"tgtParam.bst600", 600}, {"tgtParam.bst500", 500}, {"tgtParam.bst400", 400},
+			{"tgtParam.bst300", 300}, {"tgtParam.bst200", 200}, {"tgtParam.bst100", 100},
+		};
+		const bool pathLog = isPathRunMode(runLogMode);
+		const bool maxSet = pathLog && pathRouteSpeedSet() == PATH_SPEED_SET_MAX;
+		const SpeedTableId table = !pathLog ? SPEED_TABLE_DISTANCE : (maxSet ? SPEED_TABLE_PATH_MAX : SPEED_TABLE_PATH);
+		for (size_t i = 0U; i < sizeof(speedKeys) / sizeof(speedKeys[0]); i++)
+		{
+			setLogHeaderStrF(speedKeys[i].key, asignVelocity(table, speedKeys[i].radiusMm));
+		}
+		setLogHeaderStrF("tgtParam.acceleF", !pathLog ? tgtParam.distAcceleF : (maxSet ? tgtParam.maxAcceleF : tgtParam.acceleF));
+		setLogHeaderStrF("tgtParam.acceleD", !pathLog ? tgtParam.distAcceleD : (maxSet ? tgtParam.maxAcceleD : tgtParam.acceleD));
+	}
+	// 速度群によらない設定（メタデータ出力1の項目）
 #define SPEED_PARAM_LOG_0(member)
 #define SPEED_PARAM_LOG_1(member) setLogHeaderStrF("tgtParam." #member, tgtParam.member);
 #define SPEED_PARAM_LOG(member, initial, label, step, minimum, maximum, unit, metadata) \

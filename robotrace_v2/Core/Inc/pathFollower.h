@@ -19,7 +19,9 @@
 #define PATH_ROC_FILTER_POINTS             11U // 速度計画用曲率の対称平均窓[奇数点]。20mm間隔11点と局所80mm推定で全幅280mm。R700未満を含む窓は変更しない。
 _Static_assert(PATH_ROC_FILTER_POINTS >= 3U && PATH_ROC_FILTER_POINTS % 2U == 1U,
     "PATH ROC window must be odd and contain at least three points");
-#define PATH_CURVE_MAX_SPEED_MPS            10.0f // PATH_CURVE/SHORTCUT_CURVEの機体速度上限[m/s]。DISTANCEの有効なSD曲率別速度を共用。
+#define PATH_CURVE_MAX_SPEED_MPS            10.0f // 全PATH系4方式の機体速度上限[m/s]。曲率別速度はpathSpeedSetで選んだPATH群またはPATH系最高速度群を使う。
+#define PATH_SPEED_SET_NORMAL               0U // pathSpeedSet: PATH群の速度表・加減速度を使う。
+#define PATH_SPEED_SET_MAX                  1U // pathSpeedSet: PATH系最高速度群の速度表・加減速度を使う。
 #define PATH_CURVE_YAW_PREVIEW_TIME_MS      10.0f // 全経路モードの曲率平均窓中心の時間先行[ms]。実測した旋回応答約11msを基準とする。
 // 実測した機体投影寸法と合法余裕を確認済みのため、形状変更を許可する。
 #define PATH_SHORTCUT_GEOMETRY_ENABLE      1 // ショートカット形状変更の許可[0:無効、1:有効]。
@@ -184,6 +186,7 @@ uint16_t pathFollowerGetFilteredRocMm(uint16_t index);
 bool pathFollowerGoalReached(void);
 int16_t pathRouteSourceLog(void);
 uint8_t pathRouteShortcutLevel(void);
+uint8_t pathRouteSpeedSet(void);
 uint8_t pathRouteShortcutBuildStatus(void);
 uint8_t pathRouteShortcutCorridorCount(void);
 float pathRouteShortcutReductionMm(void);

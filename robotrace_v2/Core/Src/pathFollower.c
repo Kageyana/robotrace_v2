@@ -217,6 +217,7 @@ static uint16_t routeCount = 0U;
 static int16_t routeSourceLog = 0;
 static uint8_t routeShortcutRequestedLevel = 0U;
 static uint8_t routeShortcutLevel = 0U;
+static uint8_t routeSpeedSet = PATH_SPEED_SET_NORMAL; // 経路速度計画に使った速度群（PATH_SPEED_SET_*）
 static uint8_t routeShortcutBuildStatus = PATH_SHORTCUT_BUILD_NOT_REQUESTED;
 static uint8_t routeShortcutCorridorCount = 0U;
 static float routeShortcutReductionMm = 0.0f;
@@ -695,46 +696,77 @@ static void pathApplyDecelLead(RoutePoint *route, uint16_t count, bool primaryCu
 }
 
 /////////////////////////////////////////////////////////////////////
+// モジュール名 pathRequestedSpeedSet
+// 処理概要     速度計画に使う速度群を決める。自動走行で走ごとの指定があればそれを、なければ画面のPATH SETを使う
+// 引数         なし
+// 戻り値       PATH_SPEED_SET_NORMAL（PATH群）またはPATH_SPEED_SET_MAX（PATH系最高速度群）
+/////////////////////////////////////////////////////////////////////
+static uint8_t pathRequestedSpeedSet(void)
+{
+	if (autoStart > 1U && autoRunState.seriesActive && autoRunState.currentPlanValid)
+	{
+		if (autoRunState.currentSpeedSet == AUTO_RUN_SPEED_SET_PATH) return PATH_SPEED_SET_NORMAL;
+		if (autoRunState.currentSpeedSet == AUTO_RUN_SPEED_SET_MAX) return PATH_SPEED_SET_MAX;
+	}
+	return (tgtParam.pathSpeedSet >= 0.5f) ? PATH_SPEED_SET_MAX : PATH_SPEED_SET_NORMAL;
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 pathSpeedAcceleration
+// 処理概要     経路計画で選んだ速度群の加速度または減速度を返す
+// 引数         deceleration: trueで減速度、falseで加速度
+// 戻り値       加速度または減速度[m/s^2]（0以上）
+/////////////////////////////////////////////////////////////////////
+static float pathSpeedAcceleration(bool deceleration)
+{
+	const bool maxSet = routeSpeedSet == PATH_SPEED_SET_MAX;
+	const float value = deceleration ? (maxSet ? tgtParam.maxAcceleD : tgtParam.acceleD)
+		: (maxSet ? tgtParam.maxAcceleF : tgtParam.acceleF);
+	return isfinite(value) ? fmaxf(0.0f, value) : 0.0f;
+}
+
+/////////////////////////////////////////////////////////////////////
 // モジュール名 pathBuildSpeedProfile
 // 処理概要     曲率と加減速制約から経路速度を設定する
 // 引数         route: 経路点列, count: 経路点数, shortcutLevel: 短縮レベル
-//              curvatureSpeed: trueでDISTANCE共通の曲率別速度を使用（短縮時も一次曲率を使用）
+//              curvatureSpeed: trueでPATH_CURVE/SHORTCUT_CURVE（短縮時も一次曲率を使用）
+//              全PATH系で、pathRequestedSpeedSet()の速度群の曲率別速度・加減速度を使い、上限はPATH_CURVE_MAX_SPEED_MPS
 // 戻り値       なし
 /////////////////////////////////////////////////////////////////////
 static void pathBuildSpeedProfile(RoutePoint *route, uint16_t count, uint8_t shortcutLevel, bool curvatureSpeed)
 {
 	if (count == 0U) return;
+	// 計画時の速度群を保持し、走行中の加減速制限にも同じ群を使う
+	routeSpeedSet = pathRequestedSpeedSet();
+	const SpeedTableId table = (routeSpeedSet == PATH_SPEED_SET_MAX) ? SPEED_TABLE_PATH_MAX : SPEED_TABLE_PATH;
+	const float acceleration = pathSpeedAcceleration(false);
+	const float deceleration = pathSpeedAcceleration(true);
 	bool primaryCurvature = curvatureSpeed && shortcutLevel > 0U;
-	float speedCap = (shortcutLevel == 0U) ? tgtParam.pathReplay : tgtParam.shortCut;
-	if (speedCap <= 0.0f) speedCap = tgtParam.pathReplay;
-	if (curvatureSpeed) speedCap = PATH_CURVE_MAX_SPEED_MPS;
+	const float speedCap = PATH_CURVE_MAX_SPEED_MPS;
 	for (uint16_t i = 0U; i < count; i++)
 	{
-		float speed = curvatureSpeed ? fminf(speedCap, asignVelocity(INT16_MAX)) : speedCap;
+		float speed = fminf(speedCap, asignVelocity(table, INT16_MAX));
 		int16_t radius = pathSpeedRadiusMm(route, count, i, primaryCurvature);
 		if (radius >= 0)
 		{
-			float curveSpeed = asignVelocity(radius);
+			float curveSpeed = asignVelocity(table, radius);
 			if (curvatureSpeed && !pathCanUseSourceRadius(i, primaryCurvature)) speed = fminf(speedCap, curveSpeed);
 			else speed = fminf(speed, curveSpeed);
 		}
 		route[i].speed_cms = (uint16_t)lroundf(fmaxf(0.0f, speed) * 100.0f);
 	}
 	pathApplyDecelLead(route, count, primaryCurvature);
-	if (curvatureSpeed)
-	{
-		// スタートマーカーまではsearch速度のため、先頭から加速制約を適用する。
-		uint16_t startSpeed = (uint16_t)lroundf(fminf(PATH_CURVE_MAX_SPEED_MPS,
-			fmaxf(0.0f, tgtParam.search)) * 100.0f);
-		if (route[0].speed_cms > startSpeed) route[0].speed_cms = startSpeed;
-	}
+	// スタートマーカーまではsearch速度のため、先頭から加速制約を適用する。
+	uint16_t startSpeed = (uint16_t)lroundf(fminf(speedCap,
+		fmaxf(0.0f, tgtParam.search)) * 100.0f);
+	if (route[0].speed_cms > startSpeed) route[0].speed_cms = startSpeed;
 
 	for (uint16_t i = 1U; i < count; i++)
 	{
 		float previous = (float)route[i - 1U].speed_cms * 0.01f;
 		float dsM = pathPointDistance((float)route[i - 1U].x_mm, (float)route[i - 1U].y_mm,
 			(float)route[i].x_mm, (float)route[i].y_mm) * 0.001f;
-		float limit = sqrtf(fmaxf(0.0f, (previous * previous) + (2.0f * tgtParam.acceleF * dsM)));
+		float limit = sqrtf(fmaxf(0.0f, (previous * previous) + (2.0f * acceleration * dsM)));
 		if ((float)route[i].speed_cms * 0.01f > limit)
 			route[i].speed_cms = (uint16_t)(curvatureSpeed ? floorf(limit * 100.0f) : lroundf(limit * 100.0f));
 	}
@@ -743,7 +775,7 @@ static void pathBuildSpeedProfile(RoutePoint *route, uint16_t count, uint8_t sho
 		float next = (float)route[i + 1].speed_cms * 0.01f;
 		float dsM = pathPointDistance((float)route[i].x_mm, (float)route[i].y_mm,
 			(float)route[i + 1].x_mm, (float)route[i + 1].y_mm) * 0.001f;
-		float limit = sqrtf(fmaxf(0.0f, (next * next) + (2.0f * tgtParam.acceleD * dsM)));
+		float limit = sqrtf(fmaxf(0.0f, (next * next) + (2.0f * deceleration * dsM)));
 		if ((float)route[i].speed_cms * 0.01f > limit)
 			route[i].speed_cms = (uint16_t)(curvatureSpeed ? floorf(limit * 100.0f) : lroundf(limit * 100.0f));
 	}
@@ -2119,8 +2151,8 @@ void pathFollowerUpdateTarget1ms(void)
 			followerState == PATH_STATE_REJOIN)
 			desiredSpeed = fminf(desiredSpeed, fminf(tgtParam.search,
 				PATH_OBSERVATION_CAUTION_SPEED_MPS));
-		float acceleration = fminf(20.0f, fmaxf(0.0f, tgtParam.acceleF)) * 0.001f;
-		float deceleration = fminf(20.0f, fmaxf(0.0f, tgtParam.acceleD)) * 0.001f;
+		float acceleration = fminf(20.0f, pathSpeedAcceleration(false)) * 0.001f;
+		float deceleration = fminf(20.0f, pathSpeedAcceleration(true)) * 0.001f;
 		if (observationTrust.caution && deceleration <= 0.0f) deceleration = 0.020f;
 		limitedTargetSpeedMps = fminf(limitedTargetSpeedMps + acceleration,
 			fmaxf(limitedTargetSpeedMps - deceleration, desiredSpeed));
@@ -2203,6 +2235,14 @@ int16_t pathRouteSourceLog(void) { return routeSourceLog; }
 // 戻り値       ショートカットレベル
 /////////////////////////////////////////////////////////////////////
 uint8_t pathRouteShortcutLevel(void) { return routeShortcutLevel; }
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 pathRouteSpeedSet
+// 処理概要     最後に作った経路速度計画で使った速度群を返す
+// 引数         なし
+// 戻り値       PATH_SPEED_SET_NORMAL（PATH群）またはPATH_SPEED_SET_MAX（PATH系最高速度群）
+/////////////////////////////////////////////////////////////////////
+uint8_t pathRouteSpeedSet(void) { return routeSpeedSet; }
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 pathRouteShortcutBuildStatus

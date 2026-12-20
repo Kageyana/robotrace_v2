@@ -18,11 +18,11 @@ description: robotrace_v2のSD設定ファイルの読書き・修復・形式�
 | `line.txt`、`yawRate.txt` | P/I/Dの3整数、`%03d,%03d,%03d`、改行なし | `PIDcontrol.c`の`read/writePIDparameters` |
 | `speed.txt`、`lineomega.txt` | BASE P/I/D→CURVE P/I/Dの6整数、各3桁、0～255 | `read/writeControlGainProfiles` |
 | `speed_ff.txt` | BASE→CURVEの2整数、各3桁、0～255、Crr×1000 | 同上 |
-| `targetSpeeds.txt` | 19項目、各`%04d,`、実値×100、末尾カンマあり、改行なし | `control.c`、`speedParameters.h` |
+| `targetSpeeds.txt` | 48項目、各`%04d,`、実値×100、末尾カンマあり、改行なし | `control.c`、`speedParameters.h` |
 | `shortcut.txt` | 7整数、下記の順、改行なし | `pathFollower.c`の`read/writeShortcutSettings` |
 | `imu_temp.txt` | 符号付き整数、deg/s/°C×1000000、-100000～100000、改行なし | `SDcard.c`・`IMU.c` |
 | `lsval.txt` | max[0～9]→min[0～9]の20整数、各`%04u,`、改行なし | `lineSensor.c`の`read/writeLinesenval` |
-| `auto_run.txt` | 2～5走目の`runNumber,mode`を1行ずつ | `autoRun.c`・`SDcard.c` |
+| `auto_run.txt` | 2～5走目の`runNumber,mode`、PATH系は`runNumber,mode,speedSet`も可。1行ずつ | `autoRun.c`・`SDcard.c` |
 | `analysis.txt` | 解析済みログ番号、5桁ゼロ埋め | `courseAnalysis.c`の`save/getLogNumber` |
 | `lognum.txt` | 次の保存番号、5桁ゼロ埋め | `SDcard.c`の`read/writeSavedLogNumber` |
 
@@ -34,13 +34,13 @@ BASE/CURVEの方式対応は[モード別ゲイン](../../../doc/mode-control-ga
 
 ### 速度・経路
 
-`targetSpeeds.txt`の正本は`SPEED_PARAM_FIELDS`。順序は`search,stop,bstStraight,bst1500,bst1300,bst1000,bst800,bst700,bst600,bst500,bst400,bst300,bst200,bst100,acceleF,acceleD,shortCut,decelLeadMm,pathReplay`。速度はm/s、加速度はm/s²、decelLeadはmm。旧18項目は有効値を保持しpathReplay既定値を補う。許容範囲・UI刻みはヘッダで確認する。
+`targetSpeeds.txt`の正本は`SPEED_PARAM_FIELDS`。先頭19項目は`search,stop,bstStraight,bst1500,bst1300,bst1000,bst800,bst700,bst600,bst500,bst400,bst300,bst200,bst100,acceleF,acceleD,shortCut,decelLeadMm,pathReplay`、続く29項目は`pathBstStraight～pathBst100,distAcceleF,distAcceleD,maxBstStraight～maxBst100,maxAcceleF,maxAcceleD,pathSpeedSet`。`shortCut`と`pathReplay`は未使用で保存位置だけ残す。速度はm/s、加速度はm/s²、decelLeadはmm。旧19項目は有効値を保持し、`pathBst*/maxBst*`へ同じファイルの`bst*`、`maxAccele*`へ`acceleF/acceleD`を引き継ぎ、残りを既定値で補う。旧18項目はさらにpathReplay既定値を補う。群と使用方式は[速度パラメータ群](../../../doc/speed-parameter-groups.md)、許容範囲・UI刻みはヘッダで確認する。
 
 `shortcut.txt`の順序は`maxLevel,lookaheadBaseMm,lookaheadPerMpsMm,Klateral_x100,Kheading_x100,lineAlpha_x1000,lineThetaGain_x1e9`。書式は`%u,%03u,%03u,%04u,%04u,%03u,%04u`。既定値は`pathFollower.h`を参照し、旧6項目には方位補正ゲインを補う。保存倍率とUI表示の実値を混同しない。
 
 ### 自動走行・校正・番号
 
-- auto_runはDISTANCE/SLIP/PATH/SHORTCUT/PATH_CURVE/SHORTCUT_CURVEを受理する。既定順はAGENTS.md参照。重複方式は可、重複run・不足行・不正値・依存違反は全体を既定値へ修復する。SLIP直前はDISTANCEに限り、2走目SLIPは不可。I/Oエラーでは上書きせず、読込/修復失敗は自動開始禁止。起動時読込なのでSD編集後は再起動する。
+- auto_runはDISTANCE/SLIP/PATH/SHORTCUT/PATH_CURVE/SHORTCUT_CURVEを受理する。既定順はAGENTS.md参照。3番目の速度群`PATH`/`MAX`はPATH系4方式だけ指定でき、省略は画面のPATH SETに従う。DISTANCE/SLIPへの指定・不明な速度群・4項目以上は不正値として扱う。重複方式は可、重複run・不足行・不正値・依存違反は全体を既定値（速度群の指定なし）へ修復する。読込上限は終端を含め192B。SLIP直前はDISTANCEに限り、2走目SLIPは不可。I/Oエラーでは上書きせず、読込/修復失敗は自動開始禁止。起動時読込なのでSD編集後は再起動する。
 - lsval欠落時は走行前校正が必要。不正校正は走行禁止。RAM上の校正有効性はSD保存成否から独立させ、SDなしでも有効な校正後の手動走行を許可する。
 - imu_tempの欠落/不正は0へ作成・修復する。温度取得異常時は当該走行の補正停止。
 - lognum欠落/不正/0以下はSD内最大番号+1、なければ1。採番は同番号のcsv/bin/tmp/partを予約対象として衝突を避ける。

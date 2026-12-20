@@ -9,7 +9,7 @@
 | 1 | 走行概要・参照ログ | ログ番号、方式、自動走行番号、一次・SLIP・経路参照、短縮レベル、停止理由、終了時マーカー、記録行数、終了時電圧 |
 | 2 | ファームウェア識別 | fwVersion、gitCommit、branch、buildDate、buildTime |
 | 3 | 記録形式・整合性 | データCRC、スキーマCRC、XY派生版・距離基準、記録目標間隔 |
-| 4 | 速度・加減速設定 | tgtParamの既存15項目（SPEED_PARAM_FIELDSの出力対象順） |
+| 4 | 速度・加減速設定 | tgtParamの15項目。曲率別速度・加減速度は走行で使った群の値を`bst*`・`acceleF/acceleD`のキーで出力する。PATH系ログで使った速度群は概要の`pathSpeedSetUsed`。メタデータ全体は4096B未満に収める（残り約110B）。群と旧ログとの違いは[速度パラメータ群](speed-parameter-groups.md) |
 | 5 | PID・速度FF | ラインゲイン切替版、ライン・角速度FB・平均速度PID、速度FF、角速度PID |
 | 6 | 経路追従・短縮設定 | shortcutSettings、制御・白線・推定器・進捗・FFの版、先読み、未照合加速保留、喪失停止条件 |
 | 7 | 経路追従の結果 | 周期距離、終了時信頼度・観測経過時間・bias、累積進捗補正量・採用数・終了理由 |

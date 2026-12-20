@@ -4,6 +4,7 @@
 // インクルード
 //====================================//
 #include "runMemory.h"
+#include "speedParameters.h"
 #include "encoder.h"
 #include "stdlib.h"
 #include "math.h"
@@ -12,8 +13,8 @@
 // シンボル定義
 //====================================//
 #define CALCDISTANCE 50				// 距離解析ステップ[mm]
-#define MACHINEACCELE 3.4F			// 加速度[m/s^2]
-#define MACHINEDECREACE 3.0F		// 減速度[m/s^2]
+#define MACHINEACCELE 3.4F			// 全速度群の加速度の既定値[m/s^2]。有効なSD値を優先する。
+#define MACHINEDECREACE 3.0F		// 全速度群の減速度の既定値[m/s^2]。有効なSD値を優先する。
 
 #define BOOST_NONE 0				// 1次走行
 // モード番号1は廃止済み。既存ログの他モード番号を変えないため再利用しない。
@@ -137,7 +138,7 @@ void getLogNumber(void);
 int16_t readLogDistance(int logNumber);
 int16_t readLogDistanceSlip(int16_t baseLogNumber, int16_t slipLogNumber,
 	void (*progress)(const char *stage, uint32_t lineNo));
-float asignVelocity(int16_t ROC);
+float asignVelocity(SpeedTableId table, int16_t ROC);
 int16_t calcXYcies(int logNumber);
 void calcXYcie(int64_t totalPulseSum, float angleDeg);
 void clearXYcie(void);

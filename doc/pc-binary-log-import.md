@@ -18,7 +18,7 @@
 4. 保存先内の作業コピーをSHA256照合し、上書き不可のrenameで正式CSVを公開する。
 5. 保存先CSVとSD入力を再照合した後だけSD側原本を削除する。temp内の原本binとCSVは保持する。
 
-曲率・クロス補正・XYは、各ログの`encoderPulsePerMeter`を使って計算する。項目がない旧ログには58,019 pulse/mを使う。項目が重複しているか値が不正な場合は変換がエラーで終了する。
+曲率・クロス補正・XYは、各ログの`encoderPulsePerMeter`を使って計算する。項目がない旧ログには58,019 pulse/mを使う。項目が重複しているか値が不正な場合は変換がエラーで終了する。メタデータがファームの上限4095Bで切り詰められたbinは、取込スクリプトの`-TruncatedMetadataPulsePerMeter`（既定91458）を換算値として変換し、CSVのメタデータ行に`metadataTruncated=1`を付ける（[失敗事例](失敗事例/2026-12-20-log-metadata-overflow-speed-groups.md)）。
 
 同名CSVが同じバイト列なら中断後の再取込を完了できる。違えば上書き・SD原本削除をしない。CRC不正・未知スキーマ・コピー失敗時も原本を保持する。旧CSVは変換せず取込可能。設定、tmp、part、番号以外のCSVは対象外。二重監視をmutexで防止する。
 
