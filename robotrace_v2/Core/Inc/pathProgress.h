@@ -22,7 +22,7 @@
 #define PATH_PROGRESS_ITERATIONS 4U // 1候補あたりの最小二乗反復上限[回]。
 #define PATH_PROGRESS_SEARCH_POINTS 5U // 各履歴の予測位相から白線線分を探す前後幅[経路点]。
 #define PATH_PROGRESS_SEED_MM 30.0f // 3候補を開始する前後変位[mm]。中央候補も評価する。
-#define PATH_PROGRESS_MAX_ALONG_MM 60.0f // 受理する前後位置差の上限[mm]。
+#define PATH_PROGRESS_MAX_ALONG_MM 120.0f // 受理・適用する前後位置差の上限[mm]。加速度12m/s²で9m手前に生じる約110mmのずれを含める。
 #define PATH_PROGRESS_MAX_LATERAL_MM 35.0f // 横位置を前後誤差へ取り違えないための同時推定上限[mm]。
 #define PATH_PROGRESS_MAX_HEADING_RAD 0.13962634f // 同時推定する方位差の上限[rad]（8deg）。方位へ直接適用しない。
 #define PATH_PROGRESS_ROTATION_SCALE_MM 100.0f // 方位変数の数値条件を位置と揃える換算長[mm/rad]。
@@ -34,7 +34,7 @@
 #define PATH_PROGRESS_AMBIGUITY_MSE_MM2 1.0f // 別解を棄却しきれない平均二乗残差の差[mm^2]。
 #define PATH_PROGRESS_CONFIRM_MM 6.0f // 別時点で行った連続照合の補正先の許容差[mm]。重なる履歴を独立観測とは数えない。
 #define PATH_PROGRESS_CONFIRM_HEADING_RAD 0.03490659f // 連続照合の方位差上限[rad]（2deg）。
-#define PATH_PROGRESS_GOAL_MAX_MS 300U // 受理した補正先の適用時間[ms]。0.5mm/msで60mmを補正する120msに余裕を持たせる。
+#define PATH_PROGRESS_GOAL_MAX_MS 400U // 受理した補正先の適用時間[ms]。法線補正で前後補正が0.35mm/msに制限されても120mmを補正し終える343msに余裕を持たせる。
 #define PATH_PROGRESS_CANDIDATE_MAX_MS 100U // 2回確認で次の照合を待ち受けできる時間[ms]。超過時は確認をやり直す。
 #define PATH_PROGRESS_STEP_MAX_MM 0.5f // 1msあたりの前後位置補正上限[mm]。法線と合わせた上限はPATH_LINE_TOTAL_CORRECTION_MAX_MM。
 #define PATH_PROGRESS_DEADBAND_MM 2.0f // 地図の整数丸め等を考慮し、前後位置補正を完了とする幅[mm]。
@@ -43,7 +43,7 @@
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
-#define PATH_PROGRESS_POLICY_VERSION 5U
+#define PATH_PROGRESS_POLICY_VERSION 6U
 
 typedef enum
 {
