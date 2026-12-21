@@ -355,7 +355,9 @@ void initSystem(void)
 	pathFollowerInvalidateRoute();
 	HAL_StatusTypeDef resultHAL[12] = {};
 	bool statusGPIO = true;
+#if !ROBOTRACE_BENCH_WHEEL
 	int16_t cntFiles = 0;
+#endif
 
 	// GPIO初期化 ソフトリセット中の場合は実行しない
 	if(!softreset)
@@ -416,6 +418,7 @@ void initSystem(void)
 	}
 	sendLED();
 
+#if !ROBOTRACE_BENCH_WHEEL
 	// microSD
 	courseReturnSetEnabled(COURSE_RETURN_ENABLED_DEFAULT);
 	autoRunState.configReady = false;
@@ -468,6 +471,7 @@ void initSystem(void)
 		updateDisplayDmaAndWait(DISPLAY_INIT_DMA_TIMEOUT_MS); // 全ページ送信完了まで待つ
 	}
 	sendLED();
+#endif
 
 	// SD読込の有無に関係なく、走行用左右PIDへ確定した速度ゲインを反映する。
 	applyControlGainGroup(CONTROL_GAIN_BASE);
@@ -539,6 +543,7 @@ void initSystem(void)
 	
 	HAL_Delay(1000);
 
+#if !ROBOTRACE_BENCH_WHEEL
 	// Sd card未挿入の警告
 	if (!insertSD())
 	{
@@ -567,6 +572,7 @@ void initSystem(void)
 		}
 	}
 
+#endif
 	clearLED();
 	// DWT初期化
 	initCycleCounter();

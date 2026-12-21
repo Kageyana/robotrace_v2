@@ -22,6 +22,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "benchWheel.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -138,13 +139,20 @@ int main(void)
   MX_I2C3_Init();
   /* USER CODE BEGIN 2 */
 	initSystem();
+#if ROBOTRACE_BENCH_WHEEL
+	benchWheelInit();
+#endif
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 	while (1)
 	{
+#if ROBOTRACE_BENCH_WHEEL
+		benchWheelLoop();
+#else
 		loopSystem();
+#endif
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -1098,11 +1106,17 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
   	}
 	if (htim->Instance == TIM6)
 	{
+#if ROBOTRACE_BENCH_WHEEL
+		benchWheelTick();
+#else
 		Interrupt1ms();
+#endif
 	}
 	if (htim->Instance == TIM7)
 	{
+#if !ROBOTRACE_BENCH_WHEEL
 		Interrupt500us();
+#endif
 	}
 	
 }

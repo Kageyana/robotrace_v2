@@ -1,0 +1,128 @@
+"""Host-side state-machine check for benchWheel.c using simulated peripherals."""
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "robotrace_v2" / "Core" / "Src" / "benchWheel.c"
+STUB = r"""
+#ifndef MOCK_H
+#define MOCK_H
+#include <stdbool.h>
+#include <stdint.h>
+#define ROBOTRACE_BENCH_WHEEL 1
+#define ROBOTRACE_BENCH_WHEEL_COMMAND 200
+#define DBGMCU_APB1_FZ_DBG_IWDG_STOP (1u << 12)
+#define SW_NONE 0
+#define SW_PUSH 2
+#define PULSE_METER 91458
+#define Font_6x8 0
+#define Black 0
+#define __DMB() ((void)0)
+#define __WFI() ((void)0)
+static struct { uint32_t APB1FZ; } mockDebug;
+static struct { uint32_t KR, PR, RLR, SR; } mockWatchdog;
+#define DBGMCU (&mockDebug)
+#define IWDG (&mockWatchdog)
+static bool modeDSP = true, imuOk = true, batteryVoltageValid = true;
+static uint8_t swValTact, swValMainTact;
+static int16_t encCurrentL, encCurrentR, applied;
+static float batteryVoltage_V = 8;
+static struct { struct { float z; } accele; } BMI088val = {{1.0f}};
+static unsigned driveTicks, maxApplied;
+static void motorCommandOut(int16_t l, int16_t r) {
+    (void)r; applied = l;
+    if (l > 0) { ++driveTicks; if ((unsigned)l > maxApplied) maxApplied = l; }
+}
+static void setADC2Standby(bool value) { (void)value; }
+static bool setSetupIMUActive(bool value) { return value && imuOk; }
+static uint32_t HAL_GetTick(void) { return 0; }
+static void getVref(void) {}
+static void updateBatteryVoltage(void) {}
+static void getEncoder(void) {}
+static void setEncoderVal(void) {}
+static void getSwitches(void) {}
+static bool BMI088getAccele(void) { return imuOk; }
+static void ssd1306_Fill(int value) { (void)value; }
+static void ssd1306_SetCursor(int x, int y) { (void)x; (void)y; }
+static void ssd1306_printf(int font, const char *fmt, ...) { (void)font; (void)fmt; }
+static void ssd1306_UpdateScreen(void) {}
+#endif
+"""
+CHECK = r"""
+#include <assert.h>
+#include <string.h>
+#include "benchWheel.c"
+static void ticks(unsigned n) { while (n--) benchWheelTick(); }
+static void reset(void) {
+    benchWheelCapture = (BenchCapture){0};
+    benchEnabled = watchdogStarted = false;
+    elapsedMs = releasedMs = heldMs = 0;
+    modeDSP = imuOk = batteryVoltageValid = true;
+    batteryVoltage_V = 8;
+    swValTact = swValMainTact = 0;
+    encCurrentL = encCurrentR = 0;
+    mockDebug.APB1FZ = DBGMCU_APB1_FZ_DBG_IWDG_STOP;
+    driveTicks = maxApplied = 0;
+    benchWheelInit();
+    assert(mockDebug.APB1FZ == 0 && mockWatchdog.RLR == 4095);
+}
+static void start(void) {
+    ticks(350); assert(benchWheelCapture.state == BENCH_READY);
+    swValTact = SW_PUSH;
+    ticks(1000); assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
+    ticks(100); assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
+    swValTact = 0; ticks(1);
+    assert(benchWheelCapture.state == BENCH_ACTIVE && applied == 0);
+}
+static void assert_abort(uint32_t reason) {
+    ticks(1); assert(benchWheelCapture.state == BENCH_ABORTED);
+    assert(benchWheelCapture.reason == reason && applied == 0);
+    ticks(8000); assert(benchWheelCapture.state == BENCH_ABORTED && applied == 0);
+}
+int main(void) {
+    reset();
+    swValTact = SW_PUSH; ticks(2000);
+    assert(benchWheelCapture.state == BENCH_WAIT && applied == 0);
+    swValTact = 0; start();
+    ticks(500); assert(benchWheelCapture.count == 100 && applied == 0);
+    ticks(1); assert(applied == 0);
+    ticks(2499); assert(applied == 200);
+    ticks(1); assert(applied == 0);
+    ticks(500); assert(benchWheelCapture.state == BENCH_DONE);
+    assert(benchWheelCapture.count == 700 && driveTicks < 2500 && maxApplied == 200);
+    ticks(10000); assert(benchWheelCapture.count == 700 && applied == 0);
+    reset(); start(); ticks(1000); swValTact = SW_PUSH; assert_abort(BENCH_BUTTON);
+    reset(); start(); ticks(1000); batteryVoltage_V = 7.3f; assert_abort(BENCH_VOLTAGE);
+    reset(); start(); ticks(1000); encCurrentR = -321; assert_abort(BENCH_SPEED);
+    reset(); start(); ticks(1000); imuOk = false; assert_abort(BENCH_IMU);
+    reset(); start(); ticks(1000); mockDebug.APB1FZ = DBGMCU_APB1_FZ_DBG_IWDG_STOP;
+    assert_abort(BENCH_STARTUP);
+    return 0;
+}
+"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("zig", help="path to Zig with native C compilation")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as directory:
+        workspace = Path(directory)
+        (workspace / "mock.h").write_text(STUB, encoding="utf-8")
+        for header in ("benchWheel", "main", "control", "encoder", "battery",
+                       "BMI088", "motor", "switch"):
+            (workspace / f"{header}.h").write_text('#include "mock.h"\n', encoding="utf-8")
+        (workspace / SOURCE.name).write_bytes(SOURCE.read_bytes())
+        test = workspace / "test.c"
+        test.write_text(CHECK, encoding="utf-8")
+        exe = workspace / "test.exe"
+        subprocess.run([args.zig, "cc", "-std=c11", "-Werror", "-Wall", str(test),
+                        "-o", str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
+    print("Bench firmware simulated: arm, stop, abort, guard and no automatic restart PASS")
+
+
+if __name__ == "__main__":
+    main()

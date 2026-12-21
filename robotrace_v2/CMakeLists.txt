@@ -39,6 +39,8 @@ add_executable(${CMAKE_PROJECT_NAME})
 set(ROBOTRACE_LOG_SCHEMA_PROFILE_LIGHT "1" CACHE STRING "1=light log schema, 0=debug log schema")
 option(ROBOTRACE_LOG_PERFORMANCE "Collect stopped binary log validation/analysis statistics" OFF)
 option(ROBOTRACE_ISR_TIMING "Collect running TIM6 cycle statistics for validation" OFF)
+option(ROBOTRACE_BENCH_WHEEL "Build the isolated wheel vibration bench firmware" OFF)
+set(ROBOTRACE_BENCH_WHEEL_COMMAND "200" CACHE STRING "Normalized wheel bench command")
 
 execute_process(
     COMMAND git rev-parse --short HEAD
@@ -74,6 +76,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
 	${CMAKE_SOURCE_DIR}/Core/Src/battery.c
+	${CMAKE_SOURCE_DIR}/Core/Src/benchWheel.c
 	${CMAKE_SOURCE_DIR}/Core/Src/BMI088.c
 	${CMAKE_SOURCE_DIR}/Core/Src/IMU.c
 	${CMAKE_SOURCE_DIR}/Core/Src/slipDetection.c
@@ -123,6 +126,8 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     LOG_SCHEMA_PROFILE_LIGHT=${ROBOTRACE_LOG_SCHEMA_PROFILE_LIGHT}
     ROBOTRACE_ISR_TIMING=$<BOOL:${ROBOTRACE_ISR_TIMING}>
     ROBOTRACE_LOG_PERFORMANCE=$<BOOL:${ROBOTRACE_LOG_PERFORMANCE}>
+    ROBOTRACE_BENCH_WHEEL=$<BOOL:${ROBOTRACE_BENCH_WHEEL}>
+    ROBOTRACE_BENCH_WHEEL_COMMAND=${ROBOTRACE_BENCH_WHEEL_COMMAND}
 )
 
 # Remove wrong libob.a library dependency when using cpp files
