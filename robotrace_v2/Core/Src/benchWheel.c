@@ -23,7 +23,7 @@ enum {
     BENCH_ARM_HOLD_MS = 1000, BENCH_RELEASE_MS = 350
 };
 enum { BENCH_WAIT, BENCH_READY, BENCH_ARMED, BENCH_ACTIVE, BENCH_DONE, BENCH_ABORTED };
-enum { BENCH_OK, BENCH_BUTTON, BENCH_VOLTAGE, BENCH_IMU, BENCH_SPEED, BENCH_STARTUP };
+enum { BENCH_OK, BENCH_BUTTON, BENCH_VOLTAGE, BENCH_IMU, BENCH_SPEED, BENCH_STARTUP, BENCH_IWDG_FREEZE };
 typedef struct {
     int16_t accelZ_mg, leftPulsePerMs, rightPulsePerMs;
     uint16_t voltage_mV;
@@ -36,6 +36,8 @@ _Static_assert(sizeof(BenchRow) == 8 && sizeof(BenchCapture) == 32 + BENCH_ROWS 
 _Static_assert(ROBOTRACE_BENCH_WHEEL_COMMAND >= 100 && ROBOTRACE_BENCH_WHEEL_COMMAND <= 400,
                "Bench command out of checked range");
 volatile BenchCapture benchWheelCapture;
+volatile uint32_t benchFreezeAtInit;  // 電源投入後、計測初期化前のDBGMCU_APB1_FZ
+volatile uint32_t benchFreezeAtAbort; // 初めてIWDGの停止設定を検出したときの値
 static volatile bool benchEnabled;
 static uint16_t releasedMs, heldMs, elapsedMs;
 static bool watchdogStarted;
@@ -79,6 +81,7 @@ void benchWheelInit(void)
     }
 
     // CPU停止時もIWDGを止めず、1ms処理が止まればリセットする。
+    benchFreezeAtInit = DBGMCU->APB1FZ;
     DBGMCU->APB1FZ &= ~DBGMCU_APB1_FZ_DBG_IWDG_STOP;
     IWDG->KR = 0xCCCCU;
     IWDG->KR = 0x5555U;
@@ -106,9 +109,11 @@ void benchWheelInit(void)
 void benchWheelTick(void)
 {
     if (!benchEnabled) return;
-    if ((DBGMCU->APB1FZ & DBGMCU_APB1_FZ_DBG_IWDG_STOP) != 0U) {
+    const uint32_t freeze = DBGMCU->APB1FZ;
+    if ((freeze & DBGMCU_APB1_FZ_DBG_IWDG_STOP) != 0U) {
+        if (benchFreezeAtAbort == 0U) benchFreezeAtAbort = freeze;
         DBGMCU->APB1FZ &= ~DBGMCU_APB1_FZ_DBG_IWDG_STOP;
-        benchStop(BENCH_ABORTED, BENCH_STARTUP);
+        benchStop(BENCH_ABORTED, BENCH_IWDG_FREEZE);
     }
     if (watchdogStarted) IWDG->KR = 0xAAAAU;
     uint32_t state = benchWheelCapture.state;

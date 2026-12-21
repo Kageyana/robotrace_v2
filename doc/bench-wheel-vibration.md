@@ -18,6 +18,26 @@ cmake --build build/Issue130BenchDebug
 
 0.5秒の静止、0.35秒の増速、2.15秒の一定指令、0.5秒の惰行を、5msごとに記録する。電圧範囲外、エンコーダ換算値3.5m/s超、IMU読取失敗、ボタン入力でPWMをゼロにし、不完全な計測として終了する。制御が止まった場合に備え、空転専用ビルドでは独立ウォッチドッグが実行を監視する。回転中のデバッグ停止・ブレークポイント・単ステップ操作は禁止し、実機の停止手段は電源遮断を優先する。
 
+### ウォッチドッグを停止させないBLE書き込み
+
+通常のOpenOCDでは、STM32F4の `examine-end` がデバッグ中に独立ウォッチドッグを停止させるビットをセットする。この設定はシステムリセットでは消えず、電源投入リセットで消える（[STM32F446 RM0390 §33.16.4](https://www.st.com/resource/en/reference_manual/dm00135183-stm32f446xx-advanced-arm-based-32-bit-mcus-stmicroelectronics.pdf#page=1299)）。前回の試験はその設定を検出し、回転せず停止した。`benchFreezeAtInit` は初期化時、`benchFreezeAtAbort` は独立ウォッチドッグの停止設定を初めて検出したときの `DBGMCU_APB1_FZ` を保存する。中止理由6がこの検出に対応する。
+
+リポジトリルートで次を実行し、実機へ接続せずに空転専用設定の読み込みを確認する。
+
+```powershell
+python tools/bench_wheel_flash.py --openocd C:/tools/openocd/bin/openocd.exe --ble-root D:/robotrace/STLink-bluetooth
+```
+
+このスクリプトは起動中のプロセスだけで一時設定を使う。インストール済みOpenOCDや常駐受信の設定は変更しない。照合した復元用ELFと512 KiBの原本があることを確認し、電源を入れ直してから、ユーザーが電源をすぐ切れる状態で `--flash <計測ELF> --elf-sha256 <計測ELFのSHA-256> --address <対象BLEアドレス> --rollback-bin <原本> --rollback-elf <復元ELF> --rollback-sha256 <原本のSHA-256> --supervised` を付ける。書き込みと全領域の検証には既存の `flash-full.py` を使う。書き込み前に常駐受信を一時停止する。
+
+書き込み後、常駐受信を停止したまま専有ブリッジを待ち受けさせる。ブリッジがないと常駐受信が約90秒で再開するため、`--pause` だけで長時間の待機はしない。回転中はOpenOCDやGDBを接続しない。停止後に読み出す場合、標準の `examine-end` でウォッチドッグ停止ビットがセットされないよう、そのセッションだけ次の指定を `init` より前に加える。
+
+```text
+-c "stm32f4x.cpu configure -event examine-end {mmw 0xE0042004 0x00000007 0}"
+```
+
+始動前の停止状態を確認するときも、同じ読み取り専用の指定を使い、`DBGMCU_APB1_FZ` のビット12が0で、試験状態が Ready であることを確認する。確認後にOpenOCDを閉じ、専有ブリッジだけを保持する。復元後は512 KiBを読み直し、原本のSHA-256と比較する。
+
 ## BLEデバッグ経由の回収
 
 `Done: keep powered` と車輪停止を確認してから、既存の BLE SWD デバッグ経路で SRAM を読み出す。空転時に GDB を接続したままにせず、回収時もターゲットを halt や reset しない。常駐受信と手動ブリッジを同時に動かさない。ハードコードした SRAM アドレスを使わず、試験に書いた ELF で次を確認する。

@@ -57,6 +57,7 @@ CHECK = r"""
 static void ticks(unsigned n) { while (n--) benchWheelTick(); }
 static void reset(void) {
     benchWheelCapture = (BenchCapture){0};
+    benchFreezeAtInit = benchFreezeAtAbort = 0;
     benchEnabled = watchdogStarted = false;
     elapsedMs = releasedMs = heldMs = 0;
     modeDSP = imuOk = batteryVoltageValid = true;
@@ -67,6 +68,7 @@ static void reset(void) {
     driveTicks = maxApplied = 0;
     benchWheelInit();
     assert(mockDebug.APB1FZ == 0 && mockWatchdog.RLR == 4095);
+    assert(benchFreezeAtInit == DBGMCU_APB1_FZ_DBG_IWDG_STOP && benchFreezeAtAbort == 0);
 }
 static void start(void) {
     ticks(350); assert(benchWheelCapture.state == BENCH_READY);
@@ -98,7 +100,8 @@ int main(void) {
     reset(); start(); ticks(1000); encCurrentR = -321; assert_abort(BENCH_SPEED);
     reset(); start(); ticks(1000); imuOk = false; assert_abort(BENCH_IMU);
     reset(); start(); ticks(1000); mockDebug.APB1FZ = DBGMCU_APB1_FZ_DBG_IWDG_STOP;
-    assert_abort(BENCH_STARTUP);
+    assert_abort(BENCH_IWDG_FREEZE);
+    assert(benchFreezeAtAbort == DBGMCU_APB1_FZ_DBG_IWDG_STOP);
     return 0;
 }
 """
