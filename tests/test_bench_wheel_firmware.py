@@ -35,6 +35,8 @@ static struct { uint32_t KR, PR, RLR, SR; } mockWatchdog;
 #define IWDG (&mockWatchdog)
 static bool modeDSP = true, imuOk = true, batteryVoltageValid = true, simulateWheels = true;
 static uint8_t swValTact, swValMainTact;
+static uint16_t swValTactAD;
+static int stickAdOverride;
 static int16_t encCurrentL, encCurrentR, applied;
 static float batteryVoltage_V = 8;
 static struct { struct { float z; } accele; } BMI088val = {{1.0f}};
@@ -51,7 +53,10 @@ static void getVref(void) {}
 static void updateBatteryVoltage(void) {}
 static void getEncoder(void) { if (simulateWheels) encCurrentL = encCurrentR = applied / 4; }
 static void setEncoderVal(void) {}
-static void getSwitches(void) {}
+static void getSwitches(void) {
+    swValTactAD = (uint16_t)(stickAdOverride >= 0 ? stickAdOverride :
+                 swValTact == SW_NONE ? 4091 : swValTact == SW_PUSH ? 55 : 2180);
+}
 static bool BMI088getAccele(void) { return imuOk; }
 static void ssd1306_Fill(int value) { (void)value; }
 static void ssd1306_SetCursor(int x, int y) { (void)x; (void)y; }
@@ -69,6 +74,9 @@ static void reset(void) {
     benchFreezeAtInit = benchFreezeAtAbort = 0;
     benchEnabled = watchdogStarted = false;
     elapsedMs = releasedMs = heldMs = stoppedMs = slowLeftMs = slowRightMs = 0;
+    armReleaseMs = armDirectionMs = armWaitMs = 0;
+    benchButtonAbortState = benchButtonAbortKeys = benchButtonAbortAdc = benchButtonAbortElapsedMs = 0;
+    stickAdOverride = -1;
     captureStartTick = wallTick = 0;
     modeDSP = imuOk = batteryVoltageValid = simulateWheels = true;
     batteryVoltage_V = 8;
@@ -88,8 +96,9 @@ static void start(void) {
     swValTact = SW_PUSH; ticks(1000);
     assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
     ticks(100); assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
-    swValTact = SW_NONE; ticks(1);
-    assert(benchWheelCapture.state == BENCH_ACTIVE && applied == 0);
+    swValTact = SW_NONE; ticks(BENCH_ARM_RELEASE_MS - 1U);
+    assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
+    ticks(1); assert(benchWheelCapture.state == BENCH_ACTIVE && applied == 0);
 }
 static void assert_abort(uint32_t reason) {
     ticks(1); assert(benchWheelCapture.state == BENCH_ABORTED);
@@ -142,6 +151,32 @@ int main(void) {
     assert_abort(BENCH_NO_MOTION);
     assert(maxApplied == 100);
 
+    reset(); ticks(350); swValTact = SW_PUSH; ticks(1000);
+    assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
+    swValTact = SW_NONE; stickAdOverride = 3450; ticks(100);
+    assert(benchWheelCapture.state == BENCH_ARMED && armReleaseMs == 0 && applied == 0);
+    stickAdOverride = -1; ticks(BENCH_ARM_RELEASE_MS - 1U);
+    swValTact = SW_PUSH; ticks(5);
+    swValTact = SW_UP; ticks(12);
+    swValTact = SW_NONE; ticks(BENCH_ARM_RELEASE_MS - 1U);
+    assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
+    ticks(1); assert(benchWheelCapture.state == BENCH_ACTIVE && applied == 0);
+    swValMainTact = 6; assert_abort(BENCH_BUTTON);
+    assert(benchButtonAbortState == BENCH_ACTIVE && benchButtonAbortKeys == 0x600U &&
+           benchButtonAbortAdc == 4091 && benchButtonAbortElapsedMs == 0);
+
+    reset(); ticks(350); swValTact = SW_PUSH; ticks(1000);
+    swValMainTact = 7; assert_abort(BENCH_BUTTON);
+    assert(benchButtonAbortState == BENCH_ARMED && benchButtonAbortKeys == 0x702U && benchButtonAbortAdc == 55);
+
+    reset(); ticks(350); swValTact = SW_PUSH; ticks(1000); swValTact = SW_UP;
+    ticks(BENCH_ARM_CANCEL_MS - 1U); assert(benchWheelCapture.state == BENCH_ARMED);
+    assert_abort(BENCH_BUTTON);
+    assert(benchButtonAbortState == BENCH_ARMED && benchButtonAbortKeys == SW_UP);
+
+    reset(); ticks(350); swValTact = SW_PUSH; ticks(1000);
+    ticks(BENCH_ARM_TIMEOUT_MS - 1U); assert(benchWheelCapture.state == BENCH_ARMED);
+    assert_abort(BENCH_RELEASE_TIMEOUT);
     return 0;
 }
 """

@@ -27,6 +27,8 @@ enum {
     BENCH_VOLTAGE_MIN_MV = 7500, BENCH_VOLTAGE_MAX_MV = 8500,
     BENCH_SPEED_LIMIT_PULSE_MS = PULSE_METER * 35 / 10000,
     BENCH_ARM_HOLD_MS = 1000, BENCH_RELEASE_MS = 350, BENCH_SETTLE_MS = 100,
+    BENCH_ARM_RELEASE_MS = 80, BENCH_ARM_CANCEL_MS = 80, BENCH_ARM_TIMEOUT_MS = 10000,
+    BENCH_NEUTRAL_ADC_MIN = 3800,
     BENCH_STALL_MS = 250, BENCH_FORWARD_PULSE_MIN = 2,
     BENCH_ADVANCE_MIN_MV = 7650, BENCH_ADVANCE_MAX_MV = 8350,
     BENCH_ADVANCE_PREV_PEAK = PULSE_METER * 30 / 10000, // 3.0 m/s
@@ -36,7 +38,7 @@ enum {
 enum { BENCH_WAIT, BENCH_READY, BENCH_ARMED, BENCH_ACTIVE, BENCH_DONE, BENCH_ABORTED };
 enum { BENCH_OK, BENCH_BUTTON, BENCH_VOLTAGE, BENCH_IMU, BENCH_SPEED, BENCH_STARTUP,
        BENCH_IWDG_FREEZE, BENCH_DEADLINE, BENCH_SETTLE, BENCH_SPEED_MARGIN, BENCH_VOLTAGE_MARGIN,
-       BENCH_NO_MOTION };
+       BENCH_NO_MOTION, BENCH_RELEASE_TIMEOUT };
 typedef struct {
     int16_t accelZ_mg, leftPulsePerMs, rightPulsePerMs;
     uint16_t voltage_mV;
@@ -59,8 +61,10 @@ _Static_assert(ROBOTRACE_BENCH_WHEEL_COMMAND >= 200 && ROBOTRACE_BENCH_WHEEL_COM
 volatile BenchCapture benchWheelCapture;
 volatile uint32_t benchFreezeAtInit;  // 電源投入後、計測初期化前のDBGMCU_APB1_FZ
 volatile uint32_t benchFreezeAtAbort; // 初めてIWDGの停止設定を検出したときの値
+volatile uint32_t benchButtonAbortState, benchButtonAbortKeys, benchButtonAbortAdc, benchButtonAbortElapsedMs;
 static volatile bool benchEnabled;
 static uint16_t releasedMs, heldMs, stoppedMs, slowLeftMs, slowRightMs;
+static uint16_t armReleaseMs, armDirectionMs, armWaitMs;
 static uint32_t elapsedMs, captureStartTick;
 static bool watchdogStarted;
 //====================================//
@@ -77,6 +81,12 @@ static void benchStop(uint32_t state, uint32_t reason);
 static void benchStop(uint32_t state, uint32_t reason)
 {
     motorCommandOut(0, 0);
+    if (reason == BENCH_BUTTON) {
+        benchButtonAbortState = benchWheelCapture.state;
+        benchButtonAbortKeys = ((uint32_t)swValMainTact << 8) | swValTact;
+        benchButtonAbortAdc = swValTactAD;
+        benchButtonAbortElapsedMs = elapsedMs;
+    }
     benchWheelCapture.reason = reason;
     __DMB();
     benchWheelCapture.state = state;
@@ -154,28 +164,51 @@ void benchWheelTick(void)
     getSwitches();
     const bool neutral = swValTact == SW_NONE && swValMainTact == SW_NONE;
     const bool center = swValTact == SW_PUSH && swValMainTact == SW_NONE;
+    const bool released = neutral && swValTactAD >= BENCH_NEUTRAL_ADC_MIN;
     const bool voltageOk = batteryVoltageValid && batteryVoltage_V >= BENCH_VOLTAGE_MIN_MV / 1000.0f &&
                            batteryVoltage_V <= BENCH_VOLTAGE_MAX_MV / 1000.0f;
     if (state == BENCH_WAIT) {
-        if (neutral && voltageOk && ++releasedMs >= BENCH_RELEASE_MS) {
+        if (released && voltageOk && ++releasedMs >= BENCH_RELEASE_MS) {
             benchWheelCapture.state = BENCH_READY;
-        } else if (!neutral || !voltageOk) {
+        } else if (!released || !voltageOk) {
             releasedMs = 0;
         }
         return;
     }
     if (state == BENCH_READY) {
-        if (center && voltageOk && ++heldMs >= BENCH_ARM_HOLD_MS) benchWheelCapture.state = BENCH_ARMED;
-        else if (!center || !voltageOk) heldMs = 0;
+        if (center && voltageOk && ++heldMs >= BENCH_ARM_HOLD_MS) {
+            armReleaseMs = armDirectionMs = armWaitMs = 0U;
+            benchWheelCapture.state = BENCH_ARMED;
+        } else if (!center || !voltageOk) {
+            heldMs = 0U;
+        }
         return;
     }
     if (state == BENCH_ARMED) {
-        if (!voltageOk || (!center && !neutral)) {
+        if (swValMainTact != SW_NONE || !voltageOk) {
             benchStop(BENCH_ABORTED, voltageOk ? BENCH_BUTTON : BENCH_VOLTAGE);
-        } else if (neutral) {
-            // ボタンから手を離して静止した状態から記録する。
-            captureStartTick = HAL_GetTick();
-            benchWheelCapture.state = BENCH_ACTIVE;
+            return;
+        }
+        if (++armWaitMs >= BENCH_ARM_TIMEOUT_MS) {
+            benchStop(BENCH_ABORTED, BENCH_RELEASE_TIMEOUT);
+            return;
+        }
+        // PWMゼロのまま、中央ボタンを離した際の中間ADC値と接点の揺れが収まるまで待つ。
+        if (swValTact != SW_NONE && !center) {
+            if (++armDirectionMs >= BENCH_ARM_CANCEL_MS) {
+                benchStop(BENCH_ABORTED, BENCH_BUTTON);
+                return;
+            }
+        } else {
+            armDirectionMs = 0U;
+        }
+        if (released) {
+            if (++armReleaseMs >= BENCH_ARM_RELEASE_MS) {
+                captureStartTick = HAL_GetTick();
+                benchWheelCapture.state = BENCH_ACTIVE;
+            }
+        } else {
+            armReleaseMs = 0U;
         }
         return;
     }

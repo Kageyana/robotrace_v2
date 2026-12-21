@@ -45,7 +45,7 @@ def decode_sweep(data, allow_partial):
     if len(data) != row_offset + expected * ROW_V2.size:
         raise ValueError("sweep snapshot size mismatch")
     complete = (state, reason, count, stopped_command) == (STOPPED, 0, expected, ceiling)
-    partial = allow_partial and state == ABORTED and 1 <= reason <= 11 and 1 <= count <= expected
+    partial = allow_partial and state == ABORTED and 1 <= reason <= 12 and 1 <= count <= expected
     if not (complete or partial):
         raise ValueError(f"sweep incomplete: state={state} reason={reason} count={count} command={stopped_command}")
     if partial and count > (stopped_command // 100 + 1) * SWEEP_ROWS_PER_POINT:
