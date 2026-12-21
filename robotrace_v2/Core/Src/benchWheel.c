@@ -11,6 +11,11 @@
 #include "motor.h"
 #include "switch.h"
 #include <math.h>
+#ifndef ROBOTRACE_BENCH_WHEEL_SPEED_MM_S
+#define ROBOTRACE_BENCH_WHEEL_SPEED_MM_S 3500
+#endif
+_Static_assert(ROBOTRACE_BENCH_WHEEL_SPEED_MM_S == 3500 ||
+               ROBOTRACE_BENCH_WHEEL_SPEED_MM_S == 4500, "Reviewed bench speed caps only");
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
@@ -25,7 +30,8 @@ enum {
     BENCH_ROWS_PER_POINT = BENCH_PLATEAU_MS / BENCH_PERIOD_MS,
     BENCH_ROWS = BENCH_ROWS_PER_POINT * BENCH_POINT_COUNT,
     BENCH_VOLTAGE_MIN_MV = 7500, BENCH_VOLTAGE_MAX_MV = 8500,
-    BENCH_SPEED_LIMIT_PULSE_MS = PULSE_METER * 35 / 10000,
+    BENCH_ADC_MAX_AGE_MS = 5,
+    BENCH_SPEED_LIMIT_PULSE_MS = PULSE_METER * ROBOTRACE_BENCH_WHEEL_SPEED_MM_S / 1000000,
     BENCH_ARM_HOLD_MS = 1000, BENCH_RELEASE_MS = 350, BENCH_SETTLE_MS = 100,
     BENCH_ARM_RELEASE_MS = 80, BENCH_ARM_CANCEL_MS = 80, BENCH_ARM_TIMEOUT_MS = 10000,
     BENCH_NEUTRAL_ADC_MIN = 3800,
@@ -67,6 +73,42 @@ static uint16_t releasedMs, heldMs, stoppedMs, slowLeftMs, slowRightMs;
 static uint16_t armReleaseMs, armDirectionMs, armWaitMs;
 static uint32_t elapsedMs, captureStartTick;
 static bool watchdogStarted;
+static uint32_t benchBatterySequence, benchBatterySeenMs;
+static bool benchBatterySeen, benchBatteryRawOk;
+enum { BENCH_ADC_OK, BENCH_ADC_INVALID, BENCH_ADC_STALE };
+volatile uint32_t benchBatteryFault;
+
+// Update the filter once per completed DMA frame; fail closed on invalid or old data.
+static bool benchBatteryHealthy(void)
+{
+    uint16_t rawAd;
+    const uint32_t sequence = Control_GetBenchBatteryFrame(&rawAd);
+    const uint32_t now = HAL_GetTick();
+    if (sequence != benchBatterySequence) {
+        benchBatterySequence = sequence;
+        benchBatterySeenMs = now;
+        benchBatterySeen = true;
+        getVref();
+        const float voltage = AD2VOLTAGE(rawAd);
+        benchBatteryRawOk = isfinite(voltage) && voltage >= BATTERY_VOLTAGE_MIN_VALID_V &&
+                            voltage <= BATTERY_VOLTAGE_MAX_VALID_V;
+        if (!benchBatteryRawOk) {
+            batteryVoltageValid = false;
+        } else if (!batteryVoltageValid) {
+            batteryVoltage_V = voltage;
+            batteryVoltageValid = true;
+        } else {
+            batteryVoltage_V += BATTERY_VOLTAGE_LPF_COEF * (voltage - batteryVoltage_V);
+        }
+    }
+    if (!benchBatterySeen || now - benchBatterySeenMs >= BENCH_ADC_MAX_AGE_MS) {
+        benchBatteryFault = BENCH_ADC_STALE;
+        batteryVoltageValid = false;
+        return false;
+    }
+    benchBatteryFault = benchBatteryRawOk ? BENCH_ADC_OK : BENCH_ADC_INVALID;
+    return benchBatteryRawOk;
+}
 //====================================//
 // プロトタイプ宣言
 //====================================//
@@ -113,6 +155,8 @@ void benchWheelInit(void)
     }
     motorCommandOut(0, 0);
     setADC2Standby(false);
+    uint16_t ignoredRawAd;
+    benchBatterySequence = Control_GetBenchBatteryFrame(&ignoredRawAd);
     if (!modeDSP || MOTOR_PERIOD == 0U || MOTOR_PERIOD > UINT8_MAX || !setSetupIMUActive(true)) {
         benchStop(BENCH_ABORTED, BENCH_STARTUP);
         return;
@@ -157,15 +201,14 @@ void benchWheelTick(void)
     uint32_t state = benchWheelCapture.state;
     if (state == BENCH_DONE || state == BENCH_ABORTED) return;
 
-    getVref();
-    updateBatteryVoltage();
+    const bool batteryHealthy = benchBatteryHealthy();
     getEncoder();
     setEncoderVal();
     getSwitches();
     const bool neutral = swValTact == SW_NONE && swValMainTact == SW_NONE;
     const bool center = swValTact == SW_PUSH && swValMainTact == SW_NONE;
     const bool released = neutral && swValTactAD >= BENCH_NEUTRAL_ADC_MIN;
-    const bool voltageOk = batteryVoltageValid && batteryVoltage_V >= BENCH_VOLTAGE_MIN_MV / 1000.0f &&
+    const bool voltageOk = batteryHealthy && batteryVoltageValid && batteryVoltage_V >= BENCH_VOLTAGE_MIN_MV / 1000.0f &&
                            batteryVoltage_V <= BENCH_VOLTAGE_MAX_MV / 1000.0f;
     if (state == BENCH_WAIT) {
         if (released && voltageOk && ++releasedMs >= BENCH_RELEASE_MS) {

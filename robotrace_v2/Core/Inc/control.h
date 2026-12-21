@@ -116,6 +116,9 @@ void countDown(void);
 void changeGain(void);
 void resetLineGainState(void);
 void getADC2(void);
+#if ROBOTRACE_BENCH_WHEEL
+uint32_t Control_GetBenchBatteryFrame(uint16_t *rawAd);
+#endif
 void setEncoderVal(void);
 void writeTgtspeeds(void);
 void readTgtspeeds(void);

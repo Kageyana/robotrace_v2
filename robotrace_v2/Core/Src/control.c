@@ -1589,6 +1589,18 @@ void changeGain(void)
 // 引数         なし
 // 戻り値       なし
 /////////////////////////////////////////////////////////////////////
+#if ROBOTRACE_BENCH_WHEEL
+// Snapshot ADC value and DMA completion sequence together.
+uint32_t Control_GetBenchBatteryFrame(uint16_t *rawAd)
+{
+	const uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	*rawAd = batteryAD;
+	const uint32_t sequence = adc2FrameSequence;
+	__set_PRIMASK(primask);
+	return sequence;
+}
+#endif
 void getADC2(void)
 {
 	getMotorAD(analogVal2[0], analogVal2[1]);

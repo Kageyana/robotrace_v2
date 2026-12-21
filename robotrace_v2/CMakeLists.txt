@@ -42,6 +42,11 @@ option(ROBOTRACE_ISR_TIMING "Collect running TIM6 cycle statistics for validatio
 option(ROBOTRACE_BENCH_WHEEL "Build the isolated wheel vibration bench firmware" OFF)
 set(ROBOTRACE_BENCH_WHEEL_COMMAND "200" CACHE STRING "Reviewed automatic wheel bench command ceiling (100-step; default 200)")
 
+set(ROBOTRACE_BENCH_WHEEL_SPEED_MM_S "3500" CACHE STRING "Bench hard wheel speed cap (3500 default; 4500 opt-in)")
+if(ROBOTRACE_BENCH_WHEEL AND NOT ROBOTRACE_BENCH_WHEEL_SPEED_MM_S MATCHES "^(3500|4500)$")
+    message(FATAL_ERROR "Bench hard speed cap must be 3500 or 4500 mm/s")
+endif()
+
 execute_process(
     COMMAND git rev-parse --short HEAD
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
@@ -128,6 +133,7 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     ROBOTRACE_LOG_PERFORMANCE=$<BOOL:${ROBOTRACE_LOG_PERFORMANCE}>
     ROBOTRACE_BENCH_WHEEL=$<BOOL:${ROBOTRACE_BENCH_WHEEL}>
     ROBOTRACE_BENCH_WHEEL_COMMAND=${ROBOTRACE_BENCH_WHEEL_COMMAND}
+    $<$<BOOL:${ROBOTRACE_BENCH_WHEEL}>:ROBOTRACE_BENCH_WHEEL_SPEED_MM_S=${ROBOTRACE_BENCH_WHEEL_SPEED_MM_S}>
 )
 
 # Remove wrong libob.a library dependency when using cpp files
