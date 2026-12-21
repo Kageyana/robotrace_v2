@@ -19,6 +19,14 @@ int16_t motorCurrentADL, motorCurrentADR;
 uint16_t motorCurrentADLInt[MOTOR_AD_WINDOW], motorCurrentADRInt[MOTOR_AD_WINDOW];
 static volatile uint32_t motorCurrentADLSum = 0;
 static volatile uint32_t motorCurrentADRSum = 0;
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+static volatile uint8_t benchCurrentClipsL, benchCurrentClipsR;
+_Static_assert(MOTOR_AD_WINDOW == 32, "Bench Q4 mean assumes a 32-sample window");
+static bool benchCurrentClipped(uint16_t sample)
+{
+    return sample <= 1U || sample >= 4094U;
+}
+#endif
 uint32_t cntMotorAD = 0;
 float motorCurrentL, motorCurrentR; // モーター電流値[A]
 bool calibrateMotorCurrent = false; // 電流センサキャリブレーションフラグ
@@ -215,6 +223,14 @@ void getMotorAD(uint16_t LAD, uint16_t RAD)
 	uint16_t idx = (uint16_t)(cntMotorAD & (MOTOR_AD_WINDOW - 1)); // インデックス計算
 
     // 古い値を総和から除去（配列がint16_tなので符号影響を避けてuint16_t化してから引く）
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+    if (cntMotorAD >= MOTOR_AD_WINDOW) {
+        benchCurrentClipsL -= benchCurrentClipped(motorCurrentADLInt[idx]);
+        benchCurrentClipsR -= benchCurrentClipped(motorCurrentADRInt[idx]);
+    }
+    benchCurrentClipsL += benchCurrentClipped(LAD);
+    benchCurrentClipsR += benchCurrentClipped(RAD);
+#endif
     motorCurrentADLSum -= motorCurrentADLInt[idx];
     motorCurrentADRSum -= motorCurrentADRInt[idx];
 
@@ -234,6 +250,28 @@ void getMotorAD(uint16_t LAD, uint16_t RAD)
 // 引数         なし
 // 戻り値       なし
 ///////////////////////////////////////////////////////////////////////////
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+uint32_t Motor_ReadBenchCurrentWindow(uint16_t *leftQ4, uint16_t *rightQ4, uint16_t *flags)
+{
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    const uint32_t sequence = cntMotorAD;
+    const uint32_t left = motorCurrentADLSum;
+    const uint32_t right = motorCurrentADRSum;
+    const unsigned clippedL = benchCurrentClipsL, clippedR = benchCurrentClipsR;
+    __set_PRIMASK(primask);
+    *flags = 0;
+    if (sequence >= MOTOR_AD_WINDOW) {
+        *leftQ4 = (uint16_t)((left + 1U) / 2U);
+        *rightQ4 = (uint16_t)((right + 1U) / 2U);
+        *flags = (clippedL == 0U ? 1U : 0U) | (clippedR == 0U ? 2U : 0U);
+    } else {
+        *leftQ4 = *rightQ4 = UINT16_MAX;
+    }
+    return sequence;
+}
+#endif
+
 void getMotorCurrent(void)
 {
 	float dvL, dvR;

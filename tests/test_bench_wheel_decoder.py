@@ -52,7 +52,45 @@ def sweep_v3(cap=1000, state=4, reason=0, count=None, stopped=None):
     return bytes(data)
 
 
+def sweep_v4(state=4, reason=0, count=5000, stop=400,
+             offset_l=2048 * 16, offset_r=2050 * 16, zero_l=400, zero_r=400, flags=7):
+    data = bytearray(struct.pack("<17I", 0x34425652, 4, state, reason, count, 5,
+                                 91458, stop, 75, 400, 5, 6000, 4500,
+                                 offset_l, offset_r, zero_l, zero_r))
+    for point in range(5):
+        data += struct.pack("<4H", 300 if point else 0, 300 if point else 0, 6500, 7800)
+    for index in range(5000):
+        point = index // 1000
+        delta = 16 * 10 if point else 0
+        data += struct.pack("<hhhHBBHHHH", 1000, point * 20, point * 21, 6500, point, point,
+                            2048 * 16 + delta, 2050 * 16 - delta, 3300, flags)
+    return bytes(data)
+
+
 class DecoderTest(unittest.TestCase):
+    def test_v4_current_zero_signed_gain_quality_and_partial(self):
+        rows, _, command, meta = decoder.decode_capture(sweep_v4())
+        self.assertEqual((len(rows), command, meta["layout_version"]), (5000, 400, 4))
+        self.assertEqual(rows[0][16:20], (2048, 2050, 2048, 2050))
+        self.assertEqual(rows[0][24:26], (0, 0))
+        gain = 10 * 3300 / 4095 * 10000 / 1350
+        self.assertAlmostEqual(rows[1000][24], gain)
+        self.assertAlmostEqual(rows[1000][25], -gain)
+        self.assertEqual(meta["point_safety_1ms"]["400"]["voltage_min_mv"], 6500)
+        self.assertEqual(decoder.summarize(rows)["plateau"]["right_current_valid_windows"], 5000)
+        quiet = sweep_v4(state=5, reason=9, count=4000, stop=300,
+                         zero_r=0, offset_r=65535, flags=6)
+        with self.assertRaises(ValueError):
+            decoder.decode_capture(quiet)
+        prefix, _, _, _ = decoder.decode_capture(quiet, allow_partial=True)
+        self.assertEqual((len(prefix), prefix[-1][24:26]), (4000, (None, None)))
+        with self.assertRaises(ValueError):
+            decoder.decode_capture(sweep_v4(flags=8))
+        with self.assertRaises(ValueError):
+            decoder.decode_capture(sweep_v4(zero_r=0))
+        with self.assertRaises(ValueError):
+            decoder.decode_capture(sweep_v4()[:-1])
+
     def test_v3_all_11_plateaus_and_partial_prefix(self):
         rows, _, command, meta = decoder.decode_capture(sweep_v3())
         self.assertEqual((len(rows), command, meta["completed_plateaus"]), (11000, 1000, 11))

@@ -42,6 +42,17 @@ static float batteryVoltage_V = 8;
 static float rawBatteryVoltage;
 static uint32_t adcSequence;
 static bool adcPublishes;
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+static uint16_t lineSensorVrefSample;
+static float adcVref = 3.3f;
+static uint16_t mockCurrentFlags;
+static uint32_t Motor_ReadBenchCurrentWindow(uint16_t *left, uint16_t *right, uint16_t *flags) {
+    *left = (uint16_t)(2040 * 16 + applied);
+    *right = (uint16_t)(2050 * 16 - applied);
+    *flags = mockCurrentFlags;
+    return adcSequence;
+}
+#endif
 #define BATTERY_VOLTAGE_MIN_VALID_V 5.0f
 #define BATTERY_VOLTAGE_MAX_VALID_V 8.8f
 #define BATTERY_VOLTAGE_LPF_COEF 0.18126925f
@@ -99,6 +110,11 @@ static void reset(void) {
     benchBatterySequence = benchBatterySeenMs = benchBatteryFault = adcSequence = 0;
     benchBatterySeen = benchBatteryRawOk = false;
     adcPublishes = true;
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+    currentLastWindow = currentZeroSumL = currentZeroSumR = 0;
+    lineSensorVrefSample = 1500;
+    mockCurrentFlags = 3;
+#endif
     swValTact = swValMainTact = 0;
     encCurrentL = encCurrentR = 0;
     mockDebug.APB1FZ = DBGMCU_APB1_FZ_DBG_IWDG_STOP;
@@ -136,10 +152,26 @@ int main(void) {
     tickTo(BENCH_END_MS); ticks(1);
     assert(benchWheelCapture.state == BENCH_DONE && applied == 0);
     assert(benchWheelCapture.count == BENCH_ROWS && maxApplied == ROBOTRACE_BENCH_WHEEL_COMMAND);
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+    assert(benchWheelCapture.magic == 0x34425652U && sizeof(BenchRow) == 18);
+    assert(benchWheelCapture.currentZeroCountL == 400 && benchWheelCapture.currentZeroCountR == 400);
+    assert(benchWheelCapture.currentZeroLeftQ4 == 2040 * 16 && benchWheelCapture.currentZeroRightQ4 == 2050 * 16);
+    assert(benchWheelCapture.rows[1000].currentLeftQ4 > benchWheelCapture.currentZeroLeftQ4);
+    assert(benchWheelCapture.rows[1000].currentRightQ4 < benchWheelCapture.currentZeroRightQ4);
+    assert(benchWheelCapture.rows[1000].currentFlags == 7 && benchWheelCapture.rows[1000].currentVref_mV == 3300);
+#endif
     assert(benchWheelCapture.points[BENCH_POINT_COUNT - 1].peakLeftPulsePerMs ==
            ROBOTRACE_BENCH_WHEEL_COMMAND / 4);
     ticks(10000); assert(benchWheelCapture.state == BENCH_DONE && applied == 0);
 
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+    reset(); start(); mockCurrentFlags = 1; tickTo(BENCH_BASELINE_MS + BENCH_RAMP_MS + 1);
+    assert(benchWheelCapture.currentZeroCountL == 400 && benchWheelCapture.currentZeroCountR == 0);
+    assert(benchWheelCapture.currentZeroRightQ4 == UINT16_MAX && benchWheelCapture.rows[0].currentFlags == 5);
+    mockCurrentFlags = 3;
+    uint16_t left, right;
+    assert(benchReadCurrent(&left, &right) == 4); // same sequence: raw retained, neither valid
+#endif
     reset(); start(); tickTo(BENCH_POINT_MS + 1000); swValTact = SW_PUSH; assert_abort(BENCH_BUTTON);
     reset(); start(); tickTo(BENCH_POINT_MS + 1000); assert(applied == 100);
 #if ROBOTRACE_BENCH_WHEEL_MIN_MV == 6000
@@ -261,6 +293,61 @@ int main(void) {
 """
 
 
+def read_c_function(source, signature):
+    start = source.index(signature)
+    opening = source.index("{", start)
+    depth = 1
+    for end in range(opening + 1, len(source)):
+        depth += (source[end] == "{") - (source[end] == "}")
+        if not depth:
+            return source[start:end + 1]
+    raise ValueError(f"unclosed function {signature}")
+
+
+def check_current_ring(zig, workspace):
+    source = (SOURCE.parent / "motor.c").read_text(encoding="utf-8")
+    pieces = [read_c_function(source, signature) for signature in (
+        "static bool benchCurrentClipped", "void getMotorAD(", "uint32_t Motor_ReadBenchCurrentWindow")]
+    ring = workspace / "current-ring.c"
+    ring.write_text(r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#define MOTOR_AD_WINDOW 32U
+#define ROBOTRACE_BENCH_WHEEL_CURRENT 1
+#define __get_PRIMASK() 0U
+#define __disable_irq() ((void)0)
+#define __set_PRIMASK(x) ((void)(x))
+static uint32_t cntMotorAD, motorCurrentADLSum, motorCurrentADRSum;
+static uint16_t motorCurrentADLInt[32], motorCurrentADRInt[32];
+static uint8_t benchCurrentClipsL, benchCurrentClipsR;
+""" + "\n".join(pieces) + r"""
+int main(void) {
+    uint16_t left, right, flags;
+    assert(Motor_ReadBenchCurrentWindow(&left, &right, &flags) == 0U);
+    assert(left == UINT16_MAX && right == UINT16_MAX && flags == 0);
+    for (unsigned i = 0; i < 31; ++i) getMotorAD(2048, 2050);
+    assert(Motor_ReadBenchCurrentWindow(&left, &right, &flags) == 31U && flags == 0);
+    getMotorAD(2048, 2050);
+    assert(Motor_ReadBenchCurrentWindow(&left, &right, &flags) == 32U && flags == 3);
+    assert(left == 2048 * 16 && right == 2050 * 16);
+    getMotorAD(4095, 2050);
+    Motor_ReadBenchCurrentWindow(&left, &right, &flags);
+    assert(flags == 2 && left == (31 * 2048 + 4095 + 1) / 2 && right == 2050 * 16);
+    for (unsigned i = 0; i < 31; ++i) getMotorAD(2048, 2050);
+    Motor_ReadBenchCurrentWindow(&left, &right, &flags); assert(flags == 2);
+    getMotorAD(2048, 2050);
+    Motor_ReadBenchCurrentWindow(&left, &right, &flags); assert(flags == 3);
+    getMotorAD(2048, 0);
+    Motor_ReadBenchCurrentWindow(&left, &right, &flags); assert(flags == 1);
+}
+""", encoding="utf-8")
+    exe = workspace / "current-ring.exe"
+    subprocess.run([zig, "cc", "-std=c11", "-Werror", "-Wall", str(ring), "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)
+    print("Bench current: actual DMA-ring code startup, clipping, recovery and Q4 scaling PASS")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("zig", help="path to Zig with native C compilation")
@@ -269,23 +356,25 @@ def main():
         workspace = Path(directory)
         (workspace / "mock.h").write_text(STUB, encoding="utf-8")
         for header in ("benchWheel", "main", "control", "encoder", "battery",
-                       "BMI088", "motor", "switch"):
+                       "BMI088", "motor", "switch", "lineSensor"):
             (workspace / f"{header}.h").write_text('#include "mock.h"\n', encoding="utf-8")
         (workspace / SOURCE.name).write_bytes(SOURCE.read_bytes())
         test = workspace / "test.c"
         test.write_text(CHECK, encoding="utf-8")
-        for cap, speed, voltage in ((200, 3500, 7500), (1000, 3500, 7500),
-                                    (200, 4500, 7500), (1000, 4500, 7500),
-                                    (200, 3500, 6000), (1000, 3500, 6000),
-                                    (200, 4500, 6000), (1000, 4500, 6000)):
-            exe = workspace / f"test-{cap}-{speed}-{voltage}.exe"
+        check_current_ring(args.zig, workspace)
+        profiles = [(cap, speed, voltage, 0) for cap in (200, 1000)
+                    for speed in (3500, 4500) for voltage in (7500, 6000)]
+        profiles.append((400, 4500, 6000, 1))
+        for cap, speed, voltage, log_current in profiles:
+            exe = workspace / f"test-{cap}-{speed}-{voltage}-{log_current}.exe"
             subprocess.run([args.zig, "cc", "-std=c11", "-Werror", "-Wall",
                             f"-DROBOTRACE_BENCH_WHEEL_COMMAND={cap}",
                             f"-DROBOTRACE_BENCH_WHEEL_SPEED_MM_S={speed}",
-                            f"-DROBOTRACE_BENCH_WHEEL_MIN_MV={voltage}", str(test),
+                            f"-DROBOTRACE_BENCH_WHEEL_MIN_MV={voltage}",
+                            f"-DROBOTRACE_BENCH_WHEEL_CURRENT={log_current}", str(test),
                             "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
-            print(f"Bench cap={cap}, speed={speed} mm/s, low voltage={voltage} mV: guards PASS")
+            print(f"Bench cap={cap}, speed={speed} mm/s, low voltage={voltage} mV, current={log_current}: PASS")
 
 
 if __name__ == "__main__":

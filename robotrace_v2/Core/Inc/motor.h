@@ -41,6 +41,10 @@ void motorCommandOut(int16_t cmdL, int16_t cmdR);
 void motorCommandOutSynth(int16_t tCmd, int16_t sCmd, int16_t yrCmd);
 void motorVoltageOut(float voltageL_V, float voltageR_V);
 void getMotorAD(uint16_t LAD, uint16_t RAD);
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+// Raw window means in ADC-count Q4. Flags 1/2 indicate an unclipped full L/R window.
+uint32_t Motor_ReadBenchCurrentWindow(uint16_t *leftQ4, uint16_t *rightQ4, uint16_t *flags);
+#endif
 void getMotorCurrent(void);
 void calibrationMotorCurrent(void);
 void MotorFanPwmOut(int16_t pwm);

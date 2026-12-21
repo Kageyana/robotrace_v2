@@ -22,6 +22,21 @@ ADC2のDMAで新しい電圧サンプルが取れたときだけ電圧換算と�
 
 main_v2回路では、ESN7403通過後の `+BATT` から[MP6551](https://www.monolithicpower.com/en/documentview/productdocument/index/version/2/document_type/Datasheet/lang/en/sku/MP6551GQB/document_id/9795/)と、5 Vを作る[TPS63070](https://www.ti.com/lit/ds/symlink/tps63070.pdf)に給電する。[ADM7172](https://www.analog.com/media/en/technical-documentation/data-sheets/adm7172.pdf)は5 Vから3.3 Vを作る。この設定はIC仕様と回路図を確認した結果で、実機の過渡電圧を検証した結果ではない。
 
+## 左右の電流センスを記録する
+
+`ROBOTRACE_BENCH_WHEEL_CURRENT=ON` は空転計測の指令上限が400のビルドだけで使える。速度と電圧を前回とそろえるには、以下の設定を使う。既定のビルドや通常ファームウェアの電流表示は変わらない。
+
+```powershell
+cmake --preset Debug -B build/Issue130Current400 -DROBOTRACE_BENCH_WHEEL=ON -DROBOTRACE_BENCH_WHEEL_CURRENT=ON -DROBOTRACE_BENCH_WHEEL_COMMAND=400 -DROBOTRACE_BENCH_WHEEL_SPEED_MM_S=4500 -DROBOTRACE_BENCH_WHEEL_MIN_MV=6000
+cmake --build build/Issue130Current400
+```
+
+RVB4は従来の5 ms間隔のログに左右のADC平均、ゼロ点、ADC基準電圧、有効フラグ、電流の公称推定値を追加する。指令0の開始100〜499 msに、左右PWMがゼロで、エンコーダーパルスがゼロのときにだけゼロ点を記録する。各電流データは直近32個の連続するADC2サンプルの平均で、PWMと同期させていない。電流波形のピーク、RMS、PWM全周期を保証した平均は求められない。
+
+main_v2では左J1/U7/PC0と右J3/U5/PC4の各[MP6551](https://www.monolithicpower.com/en/documentview/productdocument/index/version/2/document_type/Datasheet/lang/en/sku/MP6551GQB/document_id/9795/#page=10)の低側2経路のCM出力をまとめている。各CMネットの2.7 kΩは3.3 V側とGND側に1本ずつあり、変化分に対する抵抗は公称1.35 kΩになる。推定値はゼロ点を引いたADC平均、公称1:10,000の電流比、基準電圧から計算する。括ったCM出力の符号を保ち、モーターの回転方向や電源側電流へは変換しない。外部電流計でゲインを校正した値ではなく、電源の0.7 Aは電流制限の設定値でしかない。
+
+`current_flags` は1が左、2が右の新規でクリップしていない32サンプル、4が有効範囲のVREFINT値を確認済みであることを示す。4がない場合は初期設定の基準電圧を使う。古いADC窓、クリップ、またはゼロ点が300窓未満なら該当する推定値は空欄となる。可能な限りADC平均は残る。電流欄の追加を停止判定には使わない。
+
 ## 独立ウォッチドッグを止めない書き込み
 
 [STM32F446 RM0390 §33.16.4](https://www.st.com/resource/en/reference_manual/dm00135183-stm32f446xx-advanced-arm-based-32-bit-mcus-stmicroelectronics.pdf#page=1299) にあるように、DBGMCUの停止設定はシステムリセットだけでは消えない。空転専用書き込みでは一時的なOpenOCD設定を使い、インストール済みの設定や常駐受信の設定を変更しない。リポジトリルートで、まず `noinit` によるオフライン確認を実行する。

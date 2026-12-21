@@ -11,6 +11,13 @@
 #include "motor.h"
 #include "switch.h"
 #include <math.h>
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+#include "lineSensor.h"
+_Static_assert(ROBOTRACE_BENCH_WHEEL_COMMAND == 400, "Current bench is capped at command 400");
+enum { BENCH_CURRENT_CAL_START = 100, BENCH_CURRENT_CAL_END = 500,
+       BENCH_CURRENT_CAL_COUNT_MIN = 300, BENCH_CURRENT_ADC_VALID_L = 1,
+       BENCH_CURRENT_ADC_VALID_R = 2, BENCH_CURRENT_VREFINT_SEEN = 4 };
+#endif
 #ifndef ROBOTRACE_BENCH_WHEEL_SPEED_MM_S
 #define ROBOTRACE_BENCH_WHEEL_SPEED_MM_S 3500
 #endif
@@ -54,6 +61,9 @@ typedef struct {
     int16_t accelZ_mg, leftPulsePerMs, rightPulsePerMs;
     uint16_t voltage_mV;
     uint8_t leftCompare, rightCompare;
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+    uint16_t currentLeftQ4, currentRightQ4, currentVref_mV, currentFlags;
+#endif
 } BenchRow;
 typedef struct {
     uint16_t peakLeftPulsePerMs, peakRightPulsePerMs, minVoltage_mV, maxVoltage_mV;
@@ -61,11 +71,20 @@ typedef struct {
 typedef struct {
     uint32_t magic, version, state, reason, count, periodMs, pulsePerMeter, command;
     uint32_t timerCounts, commandCeiling, pointCount;
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+    uint32_t voltageFloor_mV, speedCap_mm_s, currentZeroLeftQ4, currentZeroRightQ4;
+    uint32_t currentZeroCountL, currentZeroCountR;
+#endif
     BenchPointStats points[BENCH_POINT_COUNT];
     BenchRow rows[BENCH_ROWS];
 } BenchCapture;
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+_Static_assert(sizeof(BenchRow) == 18 && sizeof(BenchPointStats) == 8 &&
+               sizeof(BenchCapture) == 68 + BENCH_POINT_COUNT * 8 + BENCH_ROWS * 18, "RVB4 dump layout");
+#else
 _Static_assert(sizeof(BenchRow) == 10 && sizeof(BenchPointStats) == 8 &&
-               sizeof(BenchCapture) == 44 + BENCH_POINT_COUNT * 8 + BENCH_ROWS * 10, "Bench dump layout");
+               sizeof(BenchCapture) == 44 + BENCH_POINT_COUNT * 8 + BENCH_ROWS * 10, "RVB3 dump layout");
+#endif
 _Static_assert(ROBOTRACE_BENCH_WHEEL_COMMAND >= 200 && ROBOTRACE_BENCH_WHEEL_COMMAND <= 1000 &&
                ROBOTRACE_BENCH_WHEEL_COMMAND % BENCH_COMMAND_STEP == 0,
                "Bench ceiling must be a reviewed 100-unit step between 200 and 1000");
@@ -85,6 +104,42 @@ static float benchBatteryRawV;
 #endif
 enum { BENCH_ADC_OK, BENCH_ADC_INVALID, BENCH_ADC_STALE };
 volatile uint32_t benchBatteryFault;
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+static uint32_t currentLastWindow, currentZeroSumL, currentZeroSumR;
+
+// The two estimates keep their native signs. An old/clipped window is not a measurement.
+static uint16_t benchReadCurrent(uint16_t *left, uint16_t *right)
+{
+    uint16_t flags;
+    const uint32_t sequence = Motor_ReadBenchCurrentWindow(left, right, &flags);
+    if (sequence == currentLastWindow) flags = 0;
+    currentLastWindow = sequence;
+    const uint16_t reference = lineSensorVrefSample;
+    if (reference > 0U && reference <= 4095U) flags |= BENCH_CURRENT_VREFINT_SEEN;
+    return flags;
+}
+
+static void benchCurrentZero(uint32_t phaseMs)
+{
+    if (phaseMs >= BENCH_CURRENT_CAL_START && phaseMs < BENCH_CURRENT_CAL_END) {
+        if (encCurrentL != 0 || encCurrentR != 0) return;
+        uint16_t left, right;
+        const uint16_t flags = benchReadCurrent(&left, &right);
+        if ((flags & BENCH_CURRENT_ADC_VALID_L) && left >= 1024U * 16U && left <= 3072U * 16U) {
+            currentZeroSumL += left;
+            ++benchWheelCapture.currentZeroCountL;
+        }
+        if ((flags & BENCH_CURRENT_ADC_VALID_R) && right >= 1024U * 16U && right <= 3072U * 16U) {
+            currentZeroSumR += right;
+            ++benchWheelCapture.currentZeroCountR;
+        }
+    } else if (phaseMs == BENCH_CURRENT_CAL_END) {
+        const uint32_t nL = benchWheelCapture.currentZeroCountL, nR = benchWheelCapture.currentZeroCountR;
+        if (nL >= BENCH_CURRENT_CAL_COUNT_MIN) benchWheelCapture.currentZeroLeftQ4 = (currentZeroSumL + nL / 2) / nL;
+        if (nR >= BENCH_CURRENT_CAL_COUNT_MIN) benchWheelCapture.currentZeroRightQ4 = (currentZeroSumR + nR / 2) / nR;
+    }
+}
+#endif
 
 // Update the filter once per completed DMA frame; fail closed on invalid or old data.
 static bool benchBatteryHealthy(void)
@@ -167,8 +222,16 @@ static void benchStop(uint32_t state, uint32_t reason)
 /////////////////////////////////////////////////////////////////////
 void benchWheelInit(void)
 {
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+    benchWheelCapture.magic = 0x34425652U; // "RVB4"
+    benchWheelCapture.version = 4;
+    benchWheelCapture.voltageFloor_mV = BENCH_VOLTAGE_MIN_MV;
+    benchWheelCapture.speedCap_mm_s = ROBOTRACE_BENCH_WHEEL_SPEED_MM_S;
+    benchWheelCapture.currentZeroLeftQ4 = benchWheelCapture.currentZeroRightQ4 = UINT16_MAX;
+#else
     benchWheelCapture.magic = 0x33425652U; // "RVB3"
     benchWheelCapture.version = 3;
+#endif
     benchWheelCapture.periodMs = BENCH_PERIOD_MS;
     benchWheelCapture.pulsePerMeter = PULSE_METER;
     benchWheelCapture.command = 0U;
@@ -329,6 +392,9 @@ void benchWheelTick(void)
         }
         stoppedMs = slowLeftMs = slowRightMs = 0U;
     }
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+    if (point == 0U) benchCurrentZero(phaseMs);
+#endif
     const uint16_t requested = (uint16_t)(point * BENCH_COMMAND_STEP);
     benchWheelCapture.command = requested;
     if (!BMI088getAccele() || !isfinite(BMI088val.accele.z) || fabsf(BMI088val.accele.z) > 24.0f) {
@@ -369,11 +435,20 @@ void benchWheelTick(void)
     motorCommandOut(command, command);
     if (plateau && phaseMs % BENCH_PERIOD_MS == 0U) {
         const uint32_t index = benchWheelCapture.count;
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+        uint16_t currentLeft, currentRight;
+        const uint16_t currentFlags = benchReadCurrent(&currentLeft, &currentRight);
+        const uint16_t reference_mV = (adcVref >= 2.5f && adcVref <= 3.6f) ?
+            (uint16_t)lroundf(adcVref * 1000.0f) : 0U;
+#endif
         benchWheelCapture.rows[index] = (BenchRow){
             (int16_t)lroundf(BMI088val.accele.z * 1000.0f),
             encCurrentL, encCurrentR, voltage_mV,
             (uint8_t)__HAL_TIM_GET_COMPARE(&MOTOR_TIM_HANDLER, MOTOR_TIM_CH_L),
             (uint8_t)__HAL_TIM_GET_COMPARE(&MOTOR_TIM_HANDLER, MOTOR_TIM_CH_R)
+#if ROBOTRACE_BENCH_WHEEL_CURRENT
+            , currentLeft, currentRight, reference_mV, currentFlags
+#endif
         };
         benchWheelCapture.count = index + 1U;
     }
