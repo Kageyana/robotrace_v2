@@ -12,7 +12,9 @@ STUB = r"""
 #include <stdbool.h>
 #include <stdint.h>
 #define ROBOTRACE_BENCH_WHEEL 1
+#ifndef ROBOTRACE_BENCH_WHEEL_COMMAND
 #define ROBOTRACE_BENCH_WHEEL_COMMAND 200
+#endif
 #define DBGMCU_APB1_FZ_DBG_IWDG_STOP (1u << 12)
 #define SW_NONE 0
 #define SW_PUSH 2
@@ -31,7 +33,7 @@ static struct { uint32_t APB1FZ; } mockDebug;
 static struct { uint32_t KR, PR, RLR, SR; } mockWatchdog;
 #define DBGMCU (&mockDebug)
 #define IWDG (&mockWatchdog)
-static bool modeDSP = true, imuOk = true, batteryVoltageValid = true;
+static bool modeDSP = true, imuOk = true, batteryVoltageValid = true, simulateWheels = true;
 static uint8_t swValTact, swValMainTact;
 static int16_t encCurrentL, encCurrentR, applied;
 static float batteryVoltage_V = 8;
@@ -47,7 +49,7 @@ static bool setSetupIMUActive(bool value) { return value && imuOk; }
 static uint32_t HAL_GetTick(void) { return wallTick; }
 static void getVref(void) {}
 static void updateBatteryVoltage(void) {}
-static void getEncoder(void) {}
+static void getEncoder(void) { if (simulateWheels) encCurrentL = encCurrentR = applied / 4; }
 static void setEncoderVal(void) {}
 static void getSwitches(void) {}
 static bool BMI088getAccele(void) { return imuOk; }
@@ -59,16 +61,16 @@ static void ssd1306_UpdateScreen(void) {}
 """
 CHECK = r"""
 #include <assert.h>
-#include <string.h>
 #include "benchWheel.c"
 static void ticks(unsigned n) { while (n--) { ++wallTick; benchWheelTick(); } }
+static void tickTo(uint32_t t) { assert(t >= elapsedMs); ticks(t - elapsedMs); }
 static void reset(void) {
     benchWheelCapture = (BenchCapture){0};
     benchFreezeAtInit = benchFreezeAtAbort = 0;
     benchEnabled = watchdogStarted = false;
-    elapsedMs = releasedMs = heldMs = 0;
-    captureStartTick = wallTick = 0; selectionReleased = false;
-    modeDSP = imuOk = batteryVoltageValid = true;
+    elapsedMs = releasedMs = heldMs = stoppedMs = slowLeftMs = slowRightMs = 0;
+    captureStartTick = wallTick = 0;
+    modeDSP = imuOk = batteryVoltageValid = simulateWheels = true;
     batteryVoltage_V = 8;
     swValTact = swValMainTact = 0;
     encCurrentL = encCurrentR = 0;
@@ -78,26 +80,16 @@ static void reset(void) {
     assert(mockDebug.APB1FZ == 0 && mockWatchdog.RLR == 4095);
     assert(benchFreezeAtInit == DBGMCU_APB1_FZ_DBG_IWDG_STOP && benchFreezeAtAbort == 0);
 }
-static void arm(void) {
-    swValTact = SW_PUSH;
-    ticks(1000); assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
-    ticks(100); assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
-    swValTact = 0; ticks(1);
-    assert(benchWheelCapture.state == BENCH_ACTIVE && applied == 0);
-}
 static void start(void) {
     ticks(350);
     assert(benchWheelCapture.state == BENCH_READY && benchWheelCapture.command == 0);
     swValTact = SW_UP; ticks(30);
-    assert(benchWheelCapture.command == 100 && applied == 0);
+    assert(benchWheelCapture.command == 0 && applied == 0);
+    swValTact = SW_PUSH; ticks(1000);
+    assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
+    ticks(100); assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
     swValTact = SW_NONE; ticks(1);
-    swValTact = SW_UP; ticks(30);
-    assert(benchWheelCapture.command == 200 && applied == 0);
-    swValTact = SW_NONE; ticks(1);
-    swValTact = SW_UP; ticks(30);
-    assert(benchWheelCapture.command == 200 && applied == 0);
-    swValTact = SW_NONE; ticks(1);
-    arm();
+    assert(benchWheelCapture.state == BENCH_ACTIVE && applied == 0);
 }
 static void assert_abort(uint32_t reason) {
     ticks(1); assert(benchWheelCapture.state == BENCH_ABORTED);
@@ -108,26 +100,48 @@ int main(void) {
     reset();
     swValTact = SW_PUSH; ticks(2000);
     assert(benchWheelCapture.state == BENCH_WAIT && applied == 0);
-    swValTact = 0; start();
-    ticks(500); assert(benchWheelCapture.count == 100 && applied == 0);
-    ticks(1); assert(applied == 0);
-    ticks(5349); assert(applied == 200);
-    ticks(1); assert(applied == 0);
-    ticks(500); assert(benchWheelCapture.state == BENCH_DONE);
-    assert(benchWheelCapture.count == 1270 && driveTicks < 5350 && maxApplied == 200);
-    assert(benchWheelCapture.timerCounts == 75 && benchWheelCapture.rows[170].leftCompare == 10);
-    assert(benchWheelCapture.rows[170].rightCompare == 8 && benchWheelCapture.rows[1170].leftCompare == 0);
-    ticks(10000); assert(benchWheelCapture.count == 1270 && applied == 0);
-    reset(); start(); ticks(1000); swValTact = SW_PUSH; assert_abort(BENCH_BUTTON);
-    reset(); start(); ticks(1000); batteryVoltage_V = 7.3f; assert_abort(BENCH_VOLTAGE);
-    reset(); start(); ticks(1000); encCurrentR = -321; assert_abort(BENCH_SPEED);
-    reset(); start(); ticks(1000); imuOk = false; assert_abort(BENCH_IMU);
-    reset(); start(); ticks(1000); mockDebug.APB1FZ = DBGMCU_APB1_FZ_DBG_IWDG_STOP;
+    swValTact = SW_NONE; start();
+    tickTo(850); assert(benchWheelCapture.count == 0 && applied == 0);
+    tickTo(BENCH_POINT_MS); assert(benchWheelCapture.count == 1000 && driveTicks == 0);
+    tickTo(BENCH_POINT_MS + 851); assert(benchWheelCapture.count == 1001 && applied == 100);
+    assert(benchWheelCapture.rows[1000].leftCompare == 5 && benchWheelCapture.rows[1000].rightCompare == 4);
+    tickTo(BENCH_END_MS); ticks(1);
+    assert(benchWheelCapture.state == BENCH_DONE && applied == 0);
+    assert(benchWheelCapture.count == BENCH_ROWS && maxApplied == ROBOTRACE_BENCH_WHEEL_COMMAND);
+    assert(benchWheelCapture.points[BENCH_POINT_COUNT - 1].peakLeftPulsePerMs ==
+           ROBOTRACE_BENCH_WHEEL_COMMAND / 4);
+    ticks(10000); assert(benchWheelCapture.state == BENCH_DONE && applied == 0);
+
+    reset(); start(); tickTo(BENCH_POINT_MS + 1000); swValTact = SW_PUSH; assert_abort(BENCH_BUTTON);
+    reset(); start(); tickTo(BENCH_POINT_MS + 1000); batteryVoltage_V = 7.3f; assert_abort(BENCH_VOLTAGE);
+    reset(); start(); tickTo(BENCH_POINT_MS + 1000); simulateWheels = false; encCurrentR = -321;
+    assert_abort(BENCH_SPEED);
+    reset(); start(); tickTo(BENCH_POINT_MS + 1000); imuOk = false; assert_abort(BENCH_IMU);
+    reset(); start(); tickTo(BENCH_POINT_MS + 1000); mockDebug.APB1FZ = DBGMCU_APB1_FZ_DBG_IWDG_STOP;
     assert_abort(BENCH_IWDG_FREEZE);
     assert(benchFreezeAtAbort == DBGMCU_APB1_FZ_DBG_IWDG_STOP);
-    reset(); start(); ticks(1000); wallTick += 100; assert_abort(BENCH_DEADLINE);
-    reset(); ticks(350); arm(); ticks(6351);
-    assert(benchWheelCapture.state == BENCH_DONE && benchWheelCapture.count == 1270 && driveTicks == 0);
+    reset(); start(); tickTo(BENCH_POINT_MS + 1000); wallTick += 100; assert_abort(BENCH_DEADLINE);
+
+    reset(); start(); tickTo(BENCH_POINT_MS + BENCH_DRIVE_END_MS + 1);
+    simulateWheels = false; encCurrentL = encCurrentR = 5;
+    tickTo(2U * BENCH_POINT_MS); assert_abort(BENCH_SETTLE);
+    assert(maxApplied == 100);
+
+    reset(); start(); batteryVoltage_V = 7.6f; ticks(3); batteryVoltage_V = 8;
+    tickTo(BENCH_POINT_MS); assert_abort(BENCH_VOLTAGE_MARGIN);
+    assert(maxApplied == 0);
+
+    reset(); start(); tickTo(BENCH_POINT_MS + 1000);
+    simulateWheels = false; encCurrentL = encCurrentR = BENCH_ADVANCE_PREV_PEAK;
+    ticks(2); simulateWheels = true;
+    tickTo(2U * BENCH_POINT_MS); assert_abort(BENCH_SPEED_MARGIN);
+    assert(maxApplied == 100);
+
+    reset(); start(); simulateWheels = false;
+    tickTo(BENCH_POINT_MS + BENCH_BASELINE_MS + BENCH_RAMP_MS + BENCH_STALL_MS - 1);
+    assert_abort(BENCH_NO_MOTION);
+    assert(maxApplied == 100);
+
     return 0;
 }
 """
@@ -146,11 +160,13 @@ def main():
         (workspace / SOURCE.name).write_bytes(SOURCE.read_bytes())
         test = workspace / "test.c"
         test.write_text(CHECK, encoding="utf-8")
-        exe = workspace / "test.exe"
-        subprocess.run([args.zig, "cc", "-std=c11", "-Werror", "-Wall", str(test),
-                        "-o", str(exe)], check=True)
-        subprocess.run([str(exe)], check=True)
-    print("Bench firmware simulated: arm, stop, abort, guard and no automatic restart PASS")
+        for cap in (200, 1000):
+            exe = workspace / f"test-{cap}.exe"
+            subprocess.run([args.zig, "cc", "-std=c11", "-Werror", "-Wall",
+                            f"-DROBOTRACE_BENCH_WHEEL_COMMAND={cap}", str(test),
+                            "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+            print(f"Bench firmware simulated cap={cap}: single arm, plateaus and stop guards PASS")
 
 
 if __name__ == "__main__":

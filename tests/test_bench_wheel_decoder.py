@@ -34,7 +34,40 @@ def snapshot_v2(state=4, reason=0, count=1270, command=100, timer_counts=75):
     return bytes(data)
 
 
+def sweep_v3(cap=1000, state=4, reason=0, count=None, stopped=None):
+    points = cap // 100 + 1
+    expected = points * 1000
+    count = expected if count is None else count
+    stopped = cap if stopped is None else stopped
+    data = bytearray(struct.pack("<11I", 0x33425652, 3, state, reason, count, 5,
+                                 91458, stopped, 75, cap, points))
+    for point in range(points):
+        if point * 100 <= stopped:
+            data += struct.pack("<4H", point * 10, point * 10, 7700, 7800)
+        else:
+            data += struct.pack("<4H", 0, 0, 65535, 0)
+    for index in range(expected):
+        point = index // 1000
+        data += struct.pack("<hhhHBB", 1000, point * 10, point * 10, 7770, point, point)
+    return bytes(data)
+
+
 class DecoderTest(unittest.TestCase):
+    def test_v3_all_11_plateaus_and_partial_prefix(self):
+        rows, _, command, meta = decoder.decode_capture(sweep_v3())
+        self.assertEqual((len(rows), command, meta["completed_plateaus"]), (11000, 1000, 11))
+        self.assertEqual([rows[i][0] for i in (0, 999, 1000, 10999)], [850, 5845, 7200, 69345])
+        self.assertEqual(rows[1000][-2:], (1, 850))
+        self.assertEqual(meta["point_safety_1ms"]["1000"]["voltage_min_mv"], 7700)
+        self.assertEqual(decoder.summarize(rows[1000:2000])["plateau"]["samples"], 1000)
+        raw = sweep_v3(state=5, reason=9, count=2000, stopped=100)
+        with self.assertRaises(ValueError):
+            decoder.decode_capture(raw)
+        rows, _, command, meta = decoder.decode_capture(raw, allow_partial=True)
+        self.assertEqual((len(rows), command, meta["completed_plateaus"]), (2000, 100, 2))
+        self.assertEqual(set(meta["point_safety_1ms"]), {"0", "100"})
+        self.assertEqual(rows[-1][-4:-2], ("aborted", 9))
+
     def test_v2_plateau_timer_readbacks_and_partial(self):
         data = snapshot_v2()
         rows, ppm, command, meta = decoder.decode_capture(data)

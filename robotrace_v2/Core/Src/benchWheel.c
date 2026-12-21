@@ -18,36 +18,50 @@ enum {
     BENCH_PERIOD_MS = 5, BENCH_BASELINE_MS = 500, BENCH_RAMP_MS = 350,
     BENCH_PLATEAU_MS = 5000, BENCH_COAST_MS = 500,
     BENCH_DRIVE_END_MS = BENCH_BASELINE_MS + BENCH_RAMP_MS + BENCH_PLATEAU_MS,
-    BENCH_END_MS = BENCH_DRIVE_END_MS + BENCH_COAST_MS,
+    BENCH_POINT_MS = BENCH_DRIVE_END_MS + BENCH_COAST_MS,
     BENCH_COMMAND_STEP = 100, BENCH_WALL_TOLERANCE_MS = 20,
-    BENCH_ROWS = BENCH_END_MS / BENCH_PERIOD_MS,
+    BENCH_POINT_COUNT = ROBOTRACE_BENCH_WHEEL_COMMAND / BENCH_COMMAND_STEP + 1,
+    BENCH_END_MS = BENCH_POINT_MS * BENCH_POINT_COUNT,
+    BENCH_ROWS_PER_POINT = BENCH_PLATEAU_MS / BENCH_PERIOD_MS,
+    BENCH_ROWS = BENCH_ROWS_PER_POINT * BENCH_POINT_COUNT,
     BENCH_VOLTAGE_MIN_MV = 7500, BENCH_VOLTAGE_MAX_MV = 8500,
     BENCH_SPEED_LIMIT_PULSE_MS = PULSE_METER * 35 / 10000,
-    BENCH_ARM_HOLD_MS = 1000, BENCH_RELEASE_MS = 350
+    BENCH_ARM_HOLD_MS = 1000, BENCH_RELEASE_MS = 350, BENCH_SETTLE_MS = 100,
+    BENCH_STALL_MS = 250, BENCH_FORWARD_PULSE_MIN = 2,
+    BENCH_ADVANCE_MIN_MV = 7650, BENCH_ADVANCE_MAX_MV = 8350,
+    BENCH_ADVANCE_PREV_PEAK = PULSE_METER * 30 / 10000, // 3.0 m/s
+    BENCH_ADVANCE_PREDICTED_PEAK = PULSE_METER * 325 / 100000, // 3.25 m/s
+    BENCH_ADVANCE_MIN_GAIN = PULSE_METER * 30 / 100000 // 0.30 m/s
 };
 enum { BENCH_WAIT, BENCH_READY, BENCH_ARMED, BENCH_ACTIVE, BENCH_DONE, BENCH_ABORTED };
 enum { BENCH_OK, BENCH_BUTTON, BENCH_VOLTAGE, BENCH_IMU, BENCH_SPEED, BENCH_STARTUP,
-       BENCH_IWDG_FREEZE, BENCH_DEADLINE };
+       BENCH_IWDG_FREEZE, BENCH_DEADLINE, BENCH_SETTLE, BENCH_SPEED_MARGIN, BENCH_VOLTAGE_MARGIN,
+       BENCH_NO_MOTION };
 typedef struct {
     int16_t accelZ_mg, leftPulsePerMs, rightPulsePerMs;
     uint16_t voltage_mV;
     uint8_t leftCompare, rightCompare;
 } BenchRow;
 typedef struct {
+    uint16_t peakLeftPulsePerMs, peakRightPulsePerMs, minVoltage_mV, maxVoltage_mV;
+} BenchPointStats;
+typedef struct {
     uint32_t magic, version, state, reason, count, periodMs, pulsePerMeter, command;
-    uint32_t timerCounts, commandCeiling;
+    uint32_t timerCounts, commandCeiling, pointCount;
+    BenchPointStats points[BENCH_POINT_COUNT];
     BenchRow rows[BENCH_ROWS];
 } BenchCapture;
-_Static_assert(sizeof(BenchRow) == 10 && sizeof(BenchCapture) == 40 + BENCH_ROWS * 10, "Bench dump layout");
-_Static_assert(ROBOTRACE_BENCH_WHEEL_COMMAND == 200,
-               "This bench profile only permits 0, 100, and 200");
+_Static_assert(sizeof(BenchRow) == 10 && sizeof(BenchPointStats) == 8 &&
+               sizeof(BenchCapture) == 44 + BENCH_POINT_COUNT * 8 + BENCH_ROWS * 10, "Bench dump layout");
+_Static_assert(ROBOTRACE_BENCH_WHEEL_COMMAND >= 200 && ROBOTRACE_BENCH_WHEEL_COMMAND <= 1000 &&
+               ROBOTRACE_BENCH_WHEEL_COMMAND % BENCH_COMMAND_STEP == 0,
+               "Bench ceiling must be a reviewed 100-unit step between 200 and 1000");
 volatile BenchCapture benchWheelCapture;
 volatile uint32_t benchFreezeAtInit;  // 電源投入後、計測初期化前のDBGMCU_APB1_FZ
 volatile uint32_t benchFreezeAtAbort; // 初めてIWDGの停止設定を検出したときの値
 static volatile bool benchEnabled;
-static uint16_t releasedMs, heldMs, elapsedMs;
-static uint32_t captureStartTick;
-static bool selectionReleased;
+static uint16_t releasedMs, heldMs, stoppedMs, slowLeftMs, slowRightMs;
+static uint32_t elapsedMs, captureStartTick;
 static bool watchdogStarted;
 //====================================//
 // プロトタイプ宣言
@@ -76,13 +90,17 @@ static void benchStop(uint32_t state, uint32_t reason)
 /////////////////////////////////////////////////////////////////////
 void benchWheelInit(void)
 {
-    benchWheelCapture.magic = 0x32425652U; // "RVB2"
-    benchWheelCapture.version = 2;
+    benchWheelCapture.magic = 0x33425652U; // "RVB3"
+    benchWheelCapture.version = 3;
     benchWheelCapture.periodMs = BENCH_PERIOD_MS;
     benchWheelCapture.pulsePerMeter = PULSE_METER;
     benchWheelCapture.command = 0U;
     benchWheelCapture.timerCounts = MOTOR_PERIOD + 1U;
     benchWheelCapture.commandCeiling = ROBOTRACE_BENCH_WHEEL_COMMAND;
+    benchWheelCapture.pointCount = BENCH_POINT_COUNT;
+    for (uint32_t point = 0; point < BENCH_POINT_COUNT; ++point) {
+        benchWheelCapture.points[point].minVoltage_mV = UINT16_MAX;
+    }
     motorCommandOut(0, 0);
     setADC2Standby(false);
     if (!modeDSP || MOTOR_PERIOD == 0U || MOTOR_PERIOD > UINT8_MAX || !setSetupIMUActive(true)) {
@@ -140,7 +158,6 @@ void benchWheelTick(void)
                            batteryVoltage_V <= BENCH_VOLTAGE_MAX_MV / 1000.0f;
     if (state == BENCH_WAIT) {
         if (neutral && voltageOk && ++releasedMs >= BENCH_RELEASE_MS) {
-            selectionReleased = true;
             benchWheelCapture.state = BENCH_READY;
         } else if (!neutral || !voltageOk) {
             releasedMs = 0;
@@ -148,16 +165,6 @@ void benchWheelTick(void)
         return;
     }
     if (state == BENCH_READY) {
-        if (neutral) selectionReleased = true;
-        if (swValMainTact == SW_NONE && (swValTact == SW_UP || swValTact == SW_DOWN)) {
-            uint32_t selected = benchWheelCapture.command;
-            if (selectionReleased && swValTact == SW_UP && selected < benchWheelCapture.commandCeiling) {
-                benchWheelCapture.command = selected + BENCH_COMMAND_STEP;
-            } else if (selectionReleased && swValTact == SW_DOWN && selected >= BENCH_COMMAND_STEP) {
-                benchWheelCapture.command = selected - BENCH_COMMAND_STEP;
-            }
-            selectionReleased = false;
-        }
         if (center && voltageOk && ++heldMs >= BENCH_ARM_HOLD_MS) benchWheelCapture.state = BENCH_ARMED;
         else if (!center || !voltageOk) heldMs = 0;
         return;
@@ -184,26 +191,80 @@ void benchWheelTick(void)
         return;
     }
     if (elapsedMs >= BENCH_END_MS) {
-        benchStop(BENCH_DONE, BENCH_OK);
+        if (stoppedMs < BENCH_SETTLE_MS) benchStop(BENCH_ABORTED, BENCH_SETTLE);
+        else benchStop(BENCH_DONE, BENCH_OK);
         return;
     }
+    const uint32_t point = elapsedMs / BENCH_POINT_MS;
+    const uint32_t phaseMs = elapsedMs % BENCH_POINT_MS;
+    if (point > 0U && phaseMs == 0U) {
+        if (stoppedMs < BENCH_SETTLE_MS) {
+            benchStop(BENCH_ABORTED, BENCH_SETTLE);
+            return;
+        }
+        const BenchPointStats previous = benchWheelCapture.points[point - 1U];
+        if (previous.minVoltage_mV < BENCH_ADVANCE_MIN_MV || previous.maxVoltage_mV > BENCH_ADVANCE_MAX_MV) {
+            benchStop(BENCH_ABORTED, BENCH_VOLTAGE_MARGIN);
+            return;
+        }
+        const uint16_t peak = previous.peakLeftPulsePerMs > previous.peakRightPulsePerMs ?
+            previous.peakLeftPulsePerMs : previous.peakRightPulsePerMs;
+        uint16_t gain = BENCH_ADVANCE_MIN_GAIN;
+        if (point > 1U) {
+            const BenchPointStats earlier = benchWheelCapture.points[point - 2U];
+            const uint16_t lastPeak = earlier.peakLeftPulsePerMs > earlier.peakRightPulsePerMs ?
+                earlier.peakLeftPulsePerMs : earlier.peakRightPulsePerMs;
+            if (peak > lastPeak && peak - lastPeak > gain) gain = peak - lastPeak;
+        }
+        if (peak >= BENCH_ADVANCE_PREV_PEAK || peak + gain >= BENCH_ADVANCE_PREDICTED_PEAK) {
+            benchStop(BENCH_ABORTED, BENCH_SPEED_MARGIN);
+            return;
+        }
+        stoppedMs = slowLeftMs = slowRightMs = 0U;
+    }
+    const uint16_t requested = (uint16_t)(point * BENCH_COMMAND_STEP);
+    benchWheelCapture.command = requested;
     if (!BMI088getAccele() || !isfinite(BMI088val.accele.z) || fabsf(BMI088val.accele.z) > 24.0f) {
         benchStop(BENCH_ABORTED, BENCH_IMU);
         return;
     }
+    const uint16_t voltage_mV = (uint16_t)lroundf(batteryVoltage_V * 1000.0f);
+    const uint16_t leftPulse = (uint16_t)(encCurrentL < 0 ? -(int32_t)encCurrentL : encCurrentL);
+    const uint16_t rightPulse = (uint16_t)(encCurrentR < 0 ? -(int32_t)encCurrentR : encCurrentR);
+    volatile BenchPointStats *const stats = &benchWheelCapture.points[point];
+    if (leftPulse > stats->peakLeftPulsePerMs) stats->peakLeftPulsePerMs = leftPulse;
+    if (rightPulse > stats->peakRightPulsePerMs) stats->peakRightPulsePerMs = rightPulse;
+    if (voltage_mV < stats->minVoltage_mV) stats->minVoltage_mV = voltage_mV;
+    if (voltage_mV > stats->maxVoltage_mV) stats->maxVoltage_mV = voltage_mV;
     int16_t command = 0;
-    if (elapsedMs >= BENCH_BASELINE_MS && elapsedMs < BENCH_DRIVE_END_MS) {
-        uint16_t ramp = elapsedMs - BENCH_BASELINE_MS;
-        command = ramp < BENCH_RAMP_MS ?
-            (int16_t)(ramp * benchWheelCapture.command / BENCH_RAMP_MS) :
-            (int16_t)benchWheelCapture.command;
+    if (phaseMs >= BENCH_BASELINE_MS && phaseMs < BENCH_DRIVE_END_MS) {
+        const uint32_t ramp = phaseMs - BENCH_BASELINE_MS;
+        command = ramp < BENCH_RAMP_MS ? (int16_t)(ramp * requested / BENCH_RAMP_MS) : (int16_t)requested;
+    }
+    if (phaseMs >= BENCH_DRIVE_END_MS) {
+        if (leftPulse == 0U && rightPulse == 0U) {
+            if (stoppedMs < BENCH_SETTLE_MS) ++stoppedMs;
+        } else {
+            stoppedMs = 0U;
+        }
+    }
+    const bool plateau = phaseMs >= BENCH_BASELINE_MS + BENCH_RAMP_MS && phaseMs < BENCH_DRIVE_END_MS;
+    if (plateau && requested > 0U) {
+        if (encCurrentL < BENCH_FORWARD_PULSE_MIN) ++slowLeftMs;
+        else slowLeftMs = 0U;
+        if (encCurrentR < BENCH_FORWARD_PULSE_MIN) ++slowRightMs;
+        else slowRightMs = 0U;
+        if (slowLeftMs >= BENCH_STALL_MS || slowRightMs >= BENCH_STALL_MS) {
+            benchStop(BENCH_ABORTED, BENCH_NO_MOTION);
+            return;
+        }
     }
     motorCommandOut(command, command);
-    if (elapsedMs % BENCH_PERIOD_MS == 0U) {
+    if (plateau && phaseMs % BENCH_PERIOD_MS == 0U) {
         const uint32_t index = benchWheelCapture.count;
         benchWheelCapture.rows[index] = (BenchRow){
             (int16_t)lroundf(BMI088val.accele.z * 1000.0f),
-            encCurrentL, encCurrentR, (uint16_t)lroundf(batteryVoltage_V * 1000.0f),
+            encCurrentL, encCurrentR, voltage_mV,
             (uint8_t)__HAL_TIM_GET_COMPARE(&MOTOR_TIM_HANDLER, MOTOR_TIM_CH_L),
             (uint8_t)__HAL_TIM_GET_COMPARE(&MOTOR_TIM_HANDLER, MOTOR_TIM_CH_R)
         };
@@ -236,7 +297,8 @@ void benchWheelLoop(void)
         ssd1306_SetCursor(0, 18);
         ssd1306_printf(Font_6x8, "%s", status[state]);
         ssd1306_SetCursor(0, 34);
-        ssd1306_printf(Font_6x8, state == BENCH_READY ? "Cmd %3lu: Up/Down" : "Cmd %3lu", (unsigned long)command);
+        if (state == BENCH_READY) ssd1306_printf(Font_6x8, "Auto: 0..%3lu", (unsigned long)benchWheelCapture.commandCeiling);
+        else ssd1306_printf(Font_6x8, "Cmd %3lu", (unsigned long)command);
         ssd1306_UpdateScreen();
     }
     __WFI();

@@ -352,7 +352,9 @@ uint32_t goalTime = 0;
 ///////////////////////////////////////////////////////////////////////////
 void initSystem(void)
 {
+#if !ROBOTRACE_BENCH_WHEEL
 	pathFollowerInvalidateRoute();
+#endif
 	HAL_StatusTypeDef resultHAL[12] = {};
 	bool statusGPIO = true;
 #if !ROBOTRACE_BENCH_WHEEL
@@ -473,8 +475,10 @@ void initSystem(void)
 	sendLED();
 #endif
 
+#if !ROBOTRACE_BENCH_WHEEL
 	// SD読込の有無に関係なく、走行用左右PIDへ確定した速度ゲインを反映する。
 	applyControlGainGroup(CONTROL_GAIN_BASE);
+#endif
 
 	// IMU
 	initIMU = initBMI088();

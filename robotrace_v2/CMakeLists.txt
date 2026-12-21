@@ -40,7 +40,7 @@ set(ROBOTRACE_LOG_SCHEMA_PROFILE_LIGHT "1" CACHE STRING "1=light log schema, 0=d
 option(ROBOTRACE_LOG_PERFORMANCE "Collect stopped binary log validation/analysis statistics" OFF)
 option(ROBOTRACE_ISR_TIMING "Collect running TIM6 cycle statistics for validation" OFF)
 option(ROBOTRACE_BENCH_WHEEL "Build the isolated wheel vibration bench firmware" OFF)
-set(ROBOTRACE_BENCH_WHEEL_COMMAND "200" CACHE STRING "Normalized wheel bench command ceiling (200 for this profile)")
+set(ROBOTRACE_BENCH_WHEEL_COMMAND "200" CACHE STRING "Reviewed automatic wheel bench command ceiling (100-step; default 200)")
 
 execute_process(
     COMMAND git rev-parse --short HEAD

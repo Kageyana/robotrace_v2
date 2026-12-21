@@ -102,7 +102,9 @@ void HardFault_Handler(void)
 {
   /* USER CODE BEGIN HardFault_IRQn 0 */
   motorCommandOut(0,0);
+#if !ROBOTRACE_BENCH_WHEEL
   if (modeLOG) endLog();
+#endif
   ssd1306_FillRectangle(0,15,127,63, Black); // メイン表示空白埋め
   ssd1306_SetCursor(34,28);
   ssd1306_printf(Font_16x26,"Fault");
