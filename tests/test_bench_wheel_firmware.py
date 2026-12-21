@@ -16,6 +16,12 @@ STUB = r"""
 #define DBGMCU_APB1_FZ_DBG_IWDG_STOP (1u << 12)
 #define SW_NONE 0
 #define SW_PUSH 2
+#define SW_UP 1
+#define SW_DOWN 5
+#define MOTOR_PERIOD 74U
+#define MOTOR_TIM_CH_L 2
+#define MOTOR_TIM_CH_R 3
+#define __HAL_TIM_GET_COMPARE(handle, ch) ((ch) == 2 ? applied / 20 : applied / 25)
 #define PULSE_METER 91458
 #define Font_6x8 0
 #define Black 0
@@ -31,13 +37,14 @@ static int16_t encCurrentL, encCurrentR, applied;
 static float batteryVoltage_V = 8;
 static struct { struct { float z; } accele; } BMI088val = {{1.0f}};
 static unsigned driveTicks, maxApplied;
+static uint32_t wallTick;
 static void motorCommandOut(int16_t l, int16_t r) {
     (void)r; applied = l;
     if (l > 0) { ++driveTicks; if ((unsigned)l > maxApplied) maxApplied = l; }
 }
 static void setADC2Standby(bool value) { (void)value; }
 static bool setSetupIMUActive(bool value) { return value && imuOk; }
-static uint32_t HAL_GetTick(void) { return 0; }
+static uint32_t HAL_GetTick(void) { return wallTick; }
 static void getVref(void) {}
 static void updateBatteryVoltage(void) {}
 static void getEncoder(void) {}
@@ -54,12 +61,13 @@ CHECK = r"""
 #include <assert.h>
 #include <string.h>
 #include "benchWheel.c"
-static void ticks(unsigned n) { while (n--) benchWheelTick(); }
+static void ticks(unsigned n) { while (n--) { ++wallTick; benchWheelTick(); } }
 static void reset(void) {
     benchWheelCapture = (BenchCapture){0};
     benchFreezeAtInit = benchFreezeAtAbort = 0;
     benchEnabled = watchdogStarted = false;
     elapsedMs = releasedMs = heldMs = 0;
+    captureStartTick = wallTick = 0; selectionReleased = false;
     modeDSP = imuOk = batteryVoltageValid = true;
     batteryVoltage_V = 8;
     swValTact = swValMainTact = 0;
@@ -70,13 +78,26 @@ static void reset(void) {
     assert(mockDebug.APB1FZ == 0 && mockWatchdog.RLR == 4095);
     assert(benchFreezeAtInit == DBGMCU_APB1_FZ_DBG_IWDG_STOP && benchFreezeAtAbort == 0);
 }
-static void start(void) {
-    ticks(350); assert(benchWheelCapture.state == BENCH_READY);
+static void arm(void) {
     swValTact = SW_PUSH;
     ticks(1000); assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
     ticks(100); assert(benchWheelCapture.state == BENCH_ARMED && applied == 0);
     swValTact = 0; ticks(1);
     assert(benchWheelCapture.state == BENCH_ACTIVE && applied == 0);
+}
+static void start(void) {
+    ticks(350);
+    assert(benchWheelCapture.state == BENCH_READY && benchWheelCapture.command == 0);
+    swValTact = SW_UP; ticks(30);
+    assert(benchWheelCapture.command == 100 && applied == 0);
+    swValTact = SW_NONE; ticks(1);
+    swValTact = SW_UP; ticks(30);
+    assert(benchWheelCapture.command == 200 && applied == 0);
+    swValTact = SW_NONE; ticks(1);
+    swValTact = SW_UP; ticks(30);
+    assert(benchWheelCapture.command == 200 && applied == 0);
+    swValTact = SW_NONE; ticks(1);
+    arm();
 }
 static void assert_abort(uint32_t reason) {
     ticks(1); assert(benchWheelCapture.state == BENCH_ABORTED);
@@ -90,11 +111,13 @@ int main(void) {
     swValTact = 0; start();
     ticks(500); assert(benchWheelCapture.count == 100 && applied == 0);
     ticks(1); assert(applied == 0);
-    ticks(2499); assert(applied == 200);
+    ticks(5349); assert(applied == 200);
     ticks(1); assert(applied == 0);
     ticks(500); assert(benchWheelCapture.state == BENCH_DONE);
-    assert(benchWheelCapture.count == 700 && driveTicks < 2500 && maxApplied == 200);
-    ticks(10000); assert(benchWheelCapture.count == 700 && applied == 0);
+    assert(benchWheelCapture.count == 1270 && driveTicks < 5350 && maxApplied == 200);
+    assert(benchWheelCapture.timerCounts == 75 && benchWheelCapture.rows[170].leftCompare == 10);
+    assert(benchWheelCapture.rows[170].rightCompare == 8 && benchWheelCapture.rows[1170].leftCompare == 0);
+    ticks(10000); assert(benchWheelCapture.count == 1270 && applied == 0);
     reset(); start(); ticks(1000); swValTact = SW_PUSH; assert_abort(BENCH_BUTTON);
     reset(); start(); ticks(1000); batteryVoltage_V = 7.3f; assert_abort(BENCH_VOLTAGE);
     reset(); start(); ticks(1000); encCurrentR = -321; assert_abort(BENCH_SPEED);
@@ -102,6 +125,9 @@ int main(void) {
     reset(); start(); ticks(1000); mockDebug.APB1FZ = DBGMCU_APB1_FZ_DBG_IWDG_STOP;
     assert_abort(BENCH_IWDG_FREEZE);
     assert(benchFreezeAtAbort == DBGMCU_APB1_FZ_DBG_IWDG_STOP);
+    reset(); start(); ticks(1000); wallTick += 100; assert_abort(BENCH_DEADLINE);
+    reset(); ticks(350); arm(); ticks(6351);
+    assert(benchWheelCapture.state == BENCH_DONE && benchWheelCapture.count == 1270 && driveTicks == 0);
     return 0;
 }
 """

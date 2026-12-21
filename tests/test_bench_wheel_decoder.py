@@ -24,7 +24,38 @@ def snapshot(state=4, reason=0, count=700, voltage=8000, left=0, right=0):
     return bytes(data)
 
 
+def snapshot_v2(state=4, reason=0, count=1270, command=100, timer_counts=75):
+    data = bytearray(struct.pack("<10I", 0x32425652, 2, state, reason, count, 5,
+                                 91458, command, timer_counts, 200))
+    for i in range(1270):
+        cruise = 170 <= i < 1170
+        data += struct.pack("<hhhHBB", 1000, 91 if cruise else 0, 90 if cruise else 0,
+                            7770, 6 if cruise and command else 0, 7 if cruise and command else 0)
+    return bytes(data)
+
+
 class DecoderTest(unittest.TestCase):
+    def test_v2_plateau_timer_readbacks_and_partial(self):
+        data = snapshot_v2()
+        rows, ppm, command, meta = decoder.decode_capture(data)
+        self.assertEqual((len(rows), ppm, command), (1270, 91458, 100))
+        self.assertEqual((rows[170][0], rows[1169][0], rows[1170][0]), (850, 5845, 5850))
+        self.assertEqual(decoder.summarize(rows)["cruise"]["samples"], 1000)
+        self.assertEqual(decoder.summarize(rows)["cruise"]["left_pwm_duty_percent"], 8.0)
+        self.assertEqual(rows[170][-5:], (6, 7, 75, "complete", 0))
+        self.assertEqual(meta["capture_state"], "complete")
+        raw = snapshot_v2(state=5, reason=2, count=202)
+        with self.assertRaises(ValueError):
+            decoder.decode_capture(raw)
+        partial, _, _, partial_meta = decoder.decode_capture(raw, allow_partial=True)
+        self.assertEqual(len(partial), 202)
+        self.assertEqual(partial[-1][-2:], ("aborted", 2))
+        self.assertEqual(partial_meta["rows_recorded"], 202)
+        for wrong in (snapshot_v2(state=5, reason=1, count=0), snapshot_v2(command=300),
+                      snapshot_v2(timer_counts=4)):
+            with self.assertRaises(ValueError):
+                decoder.decode_capture(wrong, allow_partial=True)
+
     def test_time_phases_and_scale(self):
         rows, ppm, command = decoder.decode(snapshot(left=180, right=160))
         self.assertEqual((len(rows), ppm, command), (700, 91458, 200))
