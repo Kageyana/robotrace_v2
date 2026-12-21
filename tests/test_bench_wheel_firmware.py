@@ -192,8 +192,32 @@ int main(void) {
 
     reset(); start(); batteryVoltage_V = rawBatteryVoltage = 7.6f; ticks(3);
     batteryVoltage_V = rawBatteryVoltage = 8;
-    tickTo(BENCH_POINT_MS); assert_abort(BENCH_VOLTAGE_MARGIN);
-    assert(maxApplied == 0);
+    tickTo(BENCH_POINT_MS);
+#if ROBOTRACE_BENCH_WHEEL_MIN_MV == 6000
+    ticks(1); assert(benchWheelCapture.state == BENCH_ACTIVE && benchWheelCapture.command == 100);
+    const uint16_t blocked[] = {5999U, 6000U};
+    const uint16_t allowed = 6001U;
+#else
+    assert_abort(BENCH_VOLTAGE_MARGIN); assert(maxApplied == 0);
+    const uint16_t blocked[] = {7649U};
+    const uint16_t allowed = 7650U;
+#endif
+    for (unsigned i = 0; i < sizeof(blocked) / sizeof(blocked[0]); ++i) {
+        reset(); start(); tickTo(BENCH_POINT_MS);
+        benchWheelCapture.points[0].minVoltage_mV = blocked[i];
+        assert_abort(BENCH_VOLTAGE_MARGIN); assert(maxApplied == 0);
+    }
+    reset(); start(); tickTo(BENCH_POINT_MS);
+    benchWheelCapture.points[0].minVoltage_mV = allowed;
+    benchWheelCapture.points[0].maxVoltage_mV = 8350U;
+    ticks(1); assert(benchWheelCapture.state == BENCH_ACTIVE &&
+                     benchWheelCapture.command == 100 && applied == 0);
+    reset(); start(); tickTo(BENCH_POINT_MS);
+    benchWheelCapture.points[0].maxVoltage_mV = 8351U;
+    assert_abort(BENCH_VOLTAGE_MARGIN); assert(maxApplied == 0);
+    reset(); start(); tickTo(BENCH_POINT_MS);
+    benchWheelCapture.points[0] = (BenchPointStats){0, 0, UINT16_MAX, 0};
+    assert_abort(BENCH_VOLTAGE_MARGIN); assert(maxApplied == 0);
 
     reset(); start(); tickTo(BENCH_POINT_MS + 1000);
     simulateWheels = false; encCurrentL = encCurrentR = BENCH_ADVANCE_PREV_PEAK;

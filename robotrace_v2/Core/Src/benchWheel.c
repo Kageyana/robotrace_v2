@@ -125,6 +125,20 @@ static bool benchBatteryHealthy(void)
 //====================================//
 static void benchStop(uint32_t state, uint32_t reason);
 
+static bool benchAdvanceVoltageOk(BenchPointStats previous)
+{
+    // Sentinel min UINT16_MAX, unset max and inconsistent extrema cannot authorize a new point.
+    if (previous.minVoltage_mV > previous.maxVoltage_mV ||
+        previous.maxVoltage_mV > BENCH_ADVANCE_MAX_MV) {
+        return false;
+    }
+#if ROBOTRACE_BENCH_WHEEL_MIN_MV == 6000
+    return previous.minVoltage_mV > BENCH_VOLTAGE_MIN_MV;
+#else
+    return previous.minVoltage_mV >= BENCH_ADVANCE_MIN_MV;
+#endif
+}
+
 /////////////////////////////////////////////////////////////////////
 // モジュール名 benchStop
 // 処理概要     左右のPWM出力をゼロにしてから終了状態を公開する
@@ -296,7 +310,7 @@ void benchWheelTick(void)
             return;
         }
         const BenchPointStats previous = benchWheelCapture.points[point - 1U];
-        if (previous.minVoltage_mV < BENCH_ADVANCE_MIN_MV || previous.maxVoltage_mV > BENCH_ADVANCE_MAX_MV) {
+        if (!benchAdvanceVoltageOk(previous)) {
             benchStop(BENCH_ABORTED, BENCH_VOLTAGE_MARGIN);
             return;
         }
