@@ -18,7 +18,9 @@ cmake --build build/Issue130BenchAuto
 
 速度による即時停止の基準は既定で3.5 m/s。別途検証する場合だけ、ビルド時に `-DROBOTRACE_BENCH_WHEEL_SPEED_MM_S=4500` を指定できる。4.5 m/sを指定しても、次の指令へ進むときの3.0 m/s・3.25 m/sの判定と電圧条件は変わらない。4.5 m/sを設定できることは、この速度での実機試験の結果ではない。
 
-ADC2のDMAで新しい電圧サンプルが取れたときだけ電圧換算と平滑化を行う。新しい換算値が5.0〜8.8 Vの外にある場合や、更新が5 ms以上途切れた場合は、古い電圧を使って計測を始めない。始動操作後ならPWMがゼロになり、停止理由は電圧（2）が記録される。個別の異常はRAMの `benchBatteryFault` に1（入力範囲外）または2（更新停止）として記録される。平滑化後の7.5〜8.5 V停止条件は変わらない。
+ADC2のDMAで新しい電圧サンプルが取れたときだけ電圧換算と平滑化を行う。新しい換算値が5.0〜8.8 Vの外にある場合や、更新が5 ms以上途切れた場合は、古い電圧を使って計測を始めない。始動操作後ならPWMがゼロになり、停止理由は電圧（2）が記録される。個別の異常はRAMの `benchBatteryFault` に1（入力範囲外）または2（更新停止）として記録される。既定では平滑化後の7.5〜8.5 V停止条件を使う。電圧降下を別途検証するビルドでだけ `-DROBOTRACE_BENCH_WHEEL_MIN_MV=6000` を指定できる。指定した場合は、新しいADCの換算値または平滑化後の値が6.0 V以下で始動せず、動作中はPWMがゼロになる。8.5 Vの上限と、次へ進むための7.650〜8.350 V判定は変わらない。
+
+main_v2回路では、ESN7403通過後の `+BATT` から[MP6551](https://www.monolithicpower.com/en/documentview/productdocument/index/version/2/document_type/Datasheet/lang/en/sku/MP6551GQB/document_id/9795/)と、5 Vを作る[TPS63070](https://www.ti.com/lit/ds/symlink/tps63070.pdf)に給電する。[ADM7172](https://www.analog.com/media/en/technical-documentation/data-sheets/adm7172.pdf)は5 Vから3.3 Vを作る。この設定はIC仕様と回路図を確認した結果で、実機の過渡電圧を検証した結果ではない。
 
 ## 独立ウォッチドッグを止めない書き込み
 

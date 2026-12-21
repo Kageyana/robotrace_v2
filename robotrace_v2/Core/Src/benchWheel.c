@@ -16,6 +16,11 @@
 #endif
 _Static_assert(ROBOTRACE_BENCH_WHEEL_SPEED_MM_S == 3500 ||
                ROBOTRACE_BENCH_WHEEL_SPEED_MM_S == 4500, "Reviewed bench speed caps only");
+#ifndef ROBOTRACE_BENCH_WHEEL_MIN_MV
+#define ROBOTRACE_BENCH_WHEEL_MIN_MV 7500
+#endif
+_Static_assert(ROBOTRACE_BENCH_WHEEL_MIN_MV == 7500 ||
+               ROBOTRACE_BENCH_WHEEL_MIN_MV == 6000, "Reviewed bench voltage thresholds only");
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
@@ -29,7 +34,7 @@ enum {
     BENCH_END_MS = BENCH_POINT_MS * BENCH_POINT_COUNT,
     BENCH_ROWS_PER_POINT = BENCH_PLATEAU_MS / BENCH_PERIOD_MS,
     BENCH_ROWS = BENCH_ROWS_PER_POINT * BENCH_POINT_COUNT,
-    BENCH_VOLTAGE_MIN_MV = 7500, BENCH_VOLTAGE_MAX_MV = 8500,
+    BENCH_VOLTAGE_MIN_MV = ROBOTRACE_BENCH_WHEEL_MIN_MV, BENCH_VOLTAGE_MAX_MV = 8500,
     BENCH_ADC_MAX_AGE_MS = 5,
     BENCH_SPEED_LIMIT_PULSE_MS = PULSE_METER * ROBOTRACE_BENCH_WHEEL_SPEED_MM_S / 1000000,
     BENCH_ARM_HOLD_MS = 1000, BENCH_RELEASE_MS = 350, BENCH_SETTLE_MS = 100,
@@ -75,6 +80,9 @@ static uint32_t elapsedMs, captureStartTick;
 static bool watchdogStarted;
 static uint32_t benchBatterySequence, benchBatterySeenMs;
 static bool benchBatterySeen, benchBatteryRawOk;
+#if ROBOTRACE_BENCH_WHEEL_MIN_MV == 6000
+static float benchBatteryRawV;
+#endif
 enum { BENCH_ADC_OK, BENCH_ADC_INVALID, BENCH_ADC_STALE };
 volatile uint32_t benchBatteryFault;
 
@@ -90,6 +98,9 @@ static bool benchBatteryHealthy(void)
         benchBatterySeen = true;
         getVref();
         const float voltage = AD2VOLTAGE(rawAd);
+#if ROBOTRACE_BENCH_WHEEL_MIN_MV == 6000
+        benchBatteryRawV = voltage;
+#endif
         benchBatteryRawOk = isfinite(voltage) && voltage >= BATTERY_VOLTAGE_MIN_VALID_V &&
                             voltage <= BATTERY_VOLTAGE_MAX_VALID_V;
         if (!benchBatteryRawOk) {
@@ -208,8 +219,14 @@ void benchWheelTick(void)
     const bool neutral = swValTact == SW_NONE && swValMainTact == SW_NONE;
     const bool center = swValTact == SW_PUSH && swValMainTact == SW_NONE;
     const bool released = neutral && swValTactAD >= BENCH_NEUTRAL_ADC_MIN;
-    const bool voltageOk = batteryHealthy && batteryVoltageValid && batteryVoltage_V >= BENCH_VOLTAGE_MIN_MV / 1000.0f &&
-                           batteryVoltage_V <= BENCH_VOLTAGE_MAX_MV / 1000.0f;
+    const bool voltageOk = batteryHealthy && batteryVoltageValid &&
+                           batteryVoltage_V <= BENCH_VOLTAGE_MAX_MV / 1000.0f &&
+#if ROBOTRACE_BENCH_WHEEL_MIN_MV == 6000
+                           benchBatteryRawV > BENCH_VOLTAGE_MIN_MV / 1000.0f &&
+                           batteryVoltage_V > BENCH_VOLTAGE_MIN_MV / 1000.0f;
+#else
+                           batteryVoltage_V >= BENCH_VOLTAGE_MIN_MV / 1000.0f;
+#endif
     if (state == BENCH_WAIT) {
         if (released && voltageOk && ++releasedMs >= BENCH_RELEASE_MS) {
             benchWheelCapture.state = BENCH_READY;
@@ -361,7 +378,11 @@ void benchWheelLoop(void)
     const uint32_t state = benchWheelCapture.state;
     const uint32_t command = benchWheelCapture.command;
     static const char *const status[] = {
+#if ROBOTRACE_BENCH_WHEEL_MIN_MV == 6000
+        "Wait for >6-8.5 V", "Hold center 1 s", "Release to start",
+#else
         "Wait for 7.5-8.5 V", "Hold center 1 s", "Release to start",
+#endif
         "Running: press stop", "Done: keep powered", "Aborted: PWM zero"
     };
     if (modeDSP && (shown != state || shownCommand != command) && state <= BENCH_ABORTED) {

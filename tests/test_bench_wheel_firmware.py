@@ -142,7 +142,24 @@ int main(void) {
 
     reset(); start(); tickTo(BENCH_POINT_MS + 1000); swValTact = SW_PUSH; assert_abort(BENCH_BUTTON);
     reset(); start(); tickTo(BENCH_POINT_MS + 1000); assert(applied == 100);
+#if ROBOTRACE_BENCH_WHEEL_MIN_MV == 6000
+    rawBatteryVoltage = 6.001f; ticks(1);
+    assert(benchWheelCapture.state == BENCH_ACTIVE && applied == 100);
+    rawBatteryVoltage = 6.0f; assert_abort(BENCH_VOLTAGE);
+    assert(benchBatteryFault == BENCH_ADC_OK && batteryVoltage_V > 6.0f);
+    reset(); start(); tickTo(BENCH_POINT_MS + 1000);
+    batteryVoltage_V = 5.999f; rawBatteryVoltage = 6.001f;
+    assert_abort(BENCH_VOLTAGE); assert(benchBatteryFault == BENCH_ADC_OK);
+    reset(); rawBatteryVoltage = 6.0f; ticks(400);
+    assert(benchWheelCapture.state == BENCH_WAIT && applied == 0);
+#else
+    batteryVoltage_V = rawBatteryVoltage = 7.5f; ticks(1);
+    assert(benchWheelCapture.state == BENCH_ACTIVE && applied == 100);
     batteryVoltage_V = rawBatteryVoltage = 7.3f;
+    assert_abort(BENCH_VOLTAGE); assert(benchBatteryFault == BENCH_ADC_OK);
+#endif
+    reset(); start(); tickTo(BENCH_POINT_MS + 1000);
+    batteryVoltage_V = rawBatteryVoltage = 8.51f;
     assert_abort(BENCH_VOLTAGE); assert(benchBatteryFault == BENCH_ADC_OK);
     reset(); start(); tickTo(BENCH_POINT_MS + 1000); assert(applied == 100);
     rawBatteryVoltage = 4.9f; assert_abort(BENCH_VOLTAGE);
@@ -233,14 +250,18 @@ def main():
         (workspace / SOURCE.name).write_bytes(SOURCE.read_bytes())
         test = workspace / "test.c"
         test.write_text(CHECK, encoding="utf-8")
-        for cap, speed in ((200, 3500), (1000, 3500), (200, 4500), (1000, 4500)):
-            exe = workspace / f"test-{cap}-{speed}.exe"
+        for cap, speed, voltage in ((200, 3500, 7500), (1000, 3500, 7500),
+                                    (200, 4500, 7500), (1000, 4500, 7500),
+                                    (200, 3500, 6000), (1000, 3500, 6000),
+                                    (200, 4500, 6000), (1000, 4500, 6000)):
+            exe = workspace / f"test-{cap}-{speed}-{voltage}.exe"
             subprocess.run([args.zig, "cc", "-std=c11", "-Werror", "-Wall",
                             f"-DROBOTRACE_BENCH_WHEEL_COMMAND={cap}",
-                            f"-DROBOTRACE_BENCH_WHEEL_SPEED_MM_S={speed}", str(test),
+                            f"-DROBOTRACE_BENCH_WHEEL_SPEED_MM_S={speed}",
+                            f"-DROBOTRACE_BENCH_WHEEL_MIN_MV={voltage}", str(test),
                             "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
-            print(f"Bench command cap={cap}, speed cap={speed} mm/s: plateaus, ADC and stop guards PASS")
+            print(f"Bench cap={cap}, speed={speed} mm/s, low voltage={voltage} mV: guards PASS")
 
 
 if __name__ == "__main__":
