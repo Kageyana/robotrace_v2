@@ -579,8 +579,6 @@ void initSystem(void)
 	updateBatteryVoltage(); // バッテリ電圧を計算
 
 	encClick = 0; // ホイールクリッククリア
-
-	printf("hello \n");
 }
 
 ///////////////////////////////////////////////////////////////////////////

@@ -1131,10 +1131,24 @@ void HAL_I2C_MemTxCpltCallback(I2C_HandleTypeDef *hi2c)
 
 int _write(int file, char *ptr, int len)
 {
-	int DataIdx;
-	for (DataIdx = 0; DataIdx < len; DataIdx++)
+	// SWD接続だけでもITMが有効になる。SWO用クロックが止まっている間は送信しない。
+	if ((DBGMCU->CR & DBGMCU_CR_TRACE_IOEN) == 0U) return len;
+
+	// 115200 bit/sでの文字間の待ちを許し、割り込みやDWTに依存せず打ち切る。
+	const uint32_t maxPollsPerChar = 16384U;
+	for (int i = 0; i < len; i++)
 	{
-		ITM_SendChar(*ptr++);
+		if ((CoreDebug->DEMCR & CoreDebug_DEMCR_TRCENA_Msk) == 0U ||
+			(ITM->TCR & ITM_TCR_ITMENA_Msk) == 0U || (ITM->TER & 1U) == 0U)
+		{
+			break;
+		}
+		uint32_t remaining = maxPollsPerChar;
+		while (ITM->PORT[0].u32 == 0U)
+		{
+			if (--remaining == 0U) return len; // 未送信分を破棄し、stdioには再送させない。
+		}
+		ITM->PORT[0].u8 = (uint8_t)ptr[i];
 	}
 	return len;
 }
