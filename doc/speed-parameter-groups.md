@@ -4,7 +4,7 @@
 
 | 群（画面の表示名） | 項目（メンバー） | 使用する走行方式 |
 | --- | --- | --- |
-| 共通（COMMON） | `search`、`stop`、`decelLeadMm`、`pathSpeedSet` | 一次走行速度、ゴール後停止、全2次走行の減速先行距離、PATH系で使う群の選択 |
+| 共通（COMMON） | `search`、`stop`、`decelLeadMm`、`pathSpeedSet` | 一次走行速度、ゴール後の速度（2026-12-24から未使用。ゴール直後に目標0にする）、全2次走行の減速先行距離、PATH系で使う群の選択 |
 | DISTANCE系（DISTANCE） | `bstStraight`、`bst1500`～`bst100`、`distAcceleF`、`distAcceleD` | DISTANCE、SLIP |
 | PATH群（PATH） | `pathBstStraight`、`pathBst1500`～`pathBst100`、`acceleF`、`acceleD` | `pathSpeedSet`=PATHのときのPATH系4方式 |
 | PATH系最高速度群（PATH MAX） | `maxBstStraight`、`maxBst1500`～`maxBst100`、`maxAcceleF`、`maxAcceleD` | `pathSpeedSet`=MAXのときのPATH系4方式 |

@@ -72,6 +72,17 @@
 #define SPEED_FEEDFORWARD_PWM_MAX_DEFAULT       1000 // 速度FF出力の既定の正規化モーター指令上限[指令値]。
 #define SPEED_FEEDFORWARD_CRR_SCALE             0.001f // 保存速度FFゲインからCrrへ変換する係数[1/保存値]。
 
+// ゴール停止中の力の配分。力は、両輪で同じ力を出したときの車体の減速度[m/s^2]で表す（実際には走行抵抗が約2加わる）。
+// タイヤが滑ると左右の力に差を付けられず操舵が効かないため、滑らない範囲に収める（実測で滑ったときの減速は約18）。
+#define GOAL_STOP_BRAKE_DECEL_MPS2 15.0F // 両輪共通のブレーキの上限[m/s^2]。
+#define GOAL_STOP_STEER_DECEL_MPS2 7.0F // ライン追従でブレーキへ加減する力の上限（片側分）[m/s^2]。
+#define GOAL_STOP_GRIP_DECEL_MPS2 17.0F // ブレーキと操舵を合わせた1輪の力の上限[m/s^2]。
+#define GOAL_STOP_BRAKE_GAIN 2 // 平均の速度偏差に対するブレーキの倍率[倍]。大きいほど止まり際まで上限の力を保つ。
+#define GOAL_STOP_START_DROP_PCT 20 // ゴール直後に全力で逆転し、車輪の速度をゴール時からこの割合だけ下げる[%]。
+#define GOAL_STOP_START_MAX_MS 12U // 上の全力逆転を続ける最長時間[ms]。
+#define GOAL_STOP_OMEGA_MAX_DEG_S 120 // ゴール停止中に白線へ戻る目標角速度の絶対値上限[deg/s]。3m/sで半径約1.4mに相当する。
+#define GOAL_STOP_STILL_DEG_S 5.0F // 左右輪の速度が0で角速度の絶対値がこれ以下なら、止まっているとみなし出力を0にする[deg/s]。
+
 typedef struct {
 	const char *name;
 	int16_t kp;
@@ -145,6 +156,8 @@ void motorControlTrace(void);
 void motorControlTraceOmegaFB(void);
 void motorControlSpeed(void);
 void motorControlSpeedLR(int16_t targetEncL, int16_t targetEncR);
+void beginWheelBrake(void);
+void limitWheelBrakeForSteering(void);
 void motorControlYawRate(void);
 
 #endif // LINETRACE_H_
