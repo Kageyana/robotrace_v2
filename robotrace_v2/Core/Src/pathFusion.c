@@ -288,10 +288,10 @@ void pathFusionFilterReset(PathFusionFilter *filter)
 /////////////////////////////////////////////////////////////////////
 // モジュール名 pathFusionFilterPredict
 // 処理概要     1msの移動による共分散を予測し、白線欠測時の不確かさを増やす
-// 引数         filter: 推定状態, distanceMm: 移動量[mm], headingRad: 伝播方位[rad]
+// 引数         filter: 推定状態, distanceMm: 移動量[mm], sideMm: 横滑り量[mm], headingRad: 伝播方位[rad]
 // 戻り値       なし
 /////////////////////////////////////////////////////////////////////
-void pathFusionFilterPredict(PathFusionFilter *filter, float distanceMm, float headingRad)
+void pathFusionFilterPredict(PathFusionFilter *filter, float distanceMm, float sideMm, float headingRad)
 {
     const float dt = 0.001f;
     float transition[4][4] = {{0}}, intermediate[4][4] = {{0}}, next[4][4] = {{0}};
@@ -311,6 +311,13 @@ void pathFusionFilterPredict(PathFusionFilter *filter, float distanceMm, float h
                 next[i][j] += intermediate[i][k] * transition[j][k];
     next[0][0] += PATH_FUSION_DISTANCE_NOISE_SCALE * PATH_FUSION_REFERENCE_STEP_RATIO * distanceMm * distanceMm + PATH_FUSION_POSITION_NOISE_MM2PS * dt;
     next[1][1] += PATH_FUSION_DISTANCE_NOISE_SCALE * PATH_FUSION_REFERENCE_STEP_RATIO * distanceMm * distanceMm + PATH_FUSION_POSITION_NOISE_MM2PS * dt;
+    // 横滑りの予測誤差は機体の左右方向だけに加える。
+    float sideNoise = PATH_FUSION_SLIP_NOISE_PER_MS * sideMm * sideMm;
+    float rightX = cosf(headingRad), rightY = -sinf(headingRad);
+    next[0][0] += sideNoise * rightX * rightX;
+    next[1][1] += sideNoise * rightY * rightY;
+    next[0][1] += sideNoise * rightX * rightY;
+    next[1][0] += sideNoise * rightX * rightY;
     next[2][2] += PATH_FUSION_HEADING_NOISE_RAD2PS * dt;
     next[3][3] += PATH_FUSION_BIAS_NOISE_RAD2PS3 * dt;
     for (uint8_t i = 0U; i < 4U; i++)

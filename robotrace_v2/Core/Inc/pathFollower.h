@@ -22,7 +22,8 @@ _Static_assert(PATH_ROC_FILTER_POINTS >= 3U && PATH_ROC_FILTER_POINTS % 2U == 1U
 #define PATH_CURVE_MAX_SPEED_MPS            10.0f // 全PATH系4方式の機体速度上限[m/s]。曲率別速度はpathSpeedSetで選んだPATH群またはPATH系最高速度群を使う。
 #define PATH_SPEED_SET_NORMAL               0U // pathSpeedSet: PATH群の速度表・加減速度を使う。
 #define PATH_SPEED_SET_MAX                  1U // pathSpeedSet: PATH系最高速度群の速度表・加減速度を使う。
-#define PATH_CURVE_YAW_PREVIEW_TIME_MS      10.0f // 全経路モードの曲率平均窓中心の時間先行[ms]。実測した旋回応答約11msを基準とする。
+#define PATH_CURVE_YAW_PREVIEW_TIME_MS      14.0f // 全経路モードの曲率平均窓中心の時間先行[ms]。実測した旋回応答約11msを基準とする。
+#define PATH_SPEED_PREVIEW_TIME_MS          35.0f // 目標速度を読む位置の時間先行[ms]。自己位置の前後滑りを補正した分、減速の遅れを補う。
 // 実測した機体投影寸法と合法余裕を確認済みのため、形状変更を許可する。
 #define PATH_SHORTCUT_GEOMETRY_ENABLE      1 // ショートカット形状変更の許可[0:無効、1:有効]。
 
@@ -101,8 +102,8 @@ _Static_assert((PATH_ROUTE_MAX_POINTS - PATH_GOAL_RESERVED_POINTS - 1U) * PATH_R
 //====================================//
 // シンボル定義
 //====================================//
-#define PATH_ROUTE_CONTROLLER_VERSION      30U
-#define PATH_CURVE_YAW_FF_VERSION            2U
+#define PATH_ROUTE_CONTROLLER_VERSION      32U
+#define PATH_CURVE_YAW_FF_VERSION            3U
 #define PATH_UNMATCHED_ACCEL_HOLD_VERSION    1U
 #define PATH_SOURCE_FORMAT_VERSION          1U
 
