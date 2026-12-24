@@ -648,7 +648,6 @@ void loopSystem(void)
 	switch (patternTrace)
 	{
 	case 0:
-		captureClearSession();
 		if ((setupFlags.start || autoStart) && blockRunStartIfNeeded())
 		{
 			break;
@@ -806,12 +805,12 @@ void loopSystem(void)
 
 	case 1:
 		// カウントダウンスタート
-		if (!captureCountdownAllowed() || remoteRunAborting()) {
+		if (remoteRunAborting())
+		{
 			motorCommandOut(0, 0);
 			countdown = 0;
 			remoteRunCancel(REMOTE_RUN_REASON_LINK);
 			setupFlags.start = 0;
-			captureClearSession();
 			showRunStartBlocked("BLE cancelled");
 			patternTrace = 103;
 			break;
@@ -834,10 +833,10 @@ void loopSystem(void)
 		if (!calibratIMU && IMU_CalibrationReady() && !calibrateMotorCurrent && countdown == 0)
 		{
 			updateBatteryVoltage(); // 走行開始直前の電圧を反映
-			if (!captureCountdownAllowed() || remoteRunAborting()) {
+			if (remoteRunAborting())
+			{
 				motorCommandOut(0, 0);
 				remoteRunCancel(REMOTE_RUN_REASON_LINK);
-				captureClearSession();
 				setupFlags.start = 0;
 				showRunStartBlocked("BLE cancelled");
 				patternTrace = 103;
@@ -889,7 +888,6 @@ void loopSystem(void)
 			{
 				ssd1306_StopDMA();	// 走行開始で画面更新停止
 			}
-			captureClearSession();
 			patternTrace = 11;
 		}
 		break;

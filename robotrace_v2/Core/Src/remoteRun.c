@@ -13,7 +13,7 @@
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
-// 電源ONからPCだけで走行を開始する手放し運転。手元操作が必要な撮影用の1走開始（captureGate）とは独立している。
+// 電源ONからPCだけで走行を開始する手放し運転。
 volatile RemoteRunMailbox remoteRunMailbox = {
 	.magic = REMOTE_RUN_MAGIC, .version = REMOTE_RUN_VERSION, .bytes = sizeof(RemoteRunMailbox)
 };
@@ -61,8 +61,7 @@ static uint32_t lackingConditions(uint32_t now)
 	if (!batteryVoltageValid || batteryVoltage_V < REMOTE_RUN_BATTERY_MIN_V ||
 		batteryVoltage_V > REMOTE_RUN_BATTERY_MAX_V) lack |= REMOTE_RUN_LACK_BATTERY;
 	if (patternTrace != 0U || autoStart || emcStop || setupFlags.start || pattern.calibration != 1 ||
-		testFlags.trace_test || testFlags.motor_test || calibratIMU || calibrateMotorCurrent ||
-		captureReserved()) lack |= REMOTE_RUN_LACK_BUSY;
+		testFlags.trace_test || testFlags.motor_test || calibratIMU || calibrateMotorCurrent) lack |= REMOTE_RUN_LACK_BUSY;
 	// 受付後は、車輪に触れた時の短いクリック出力だけで中止しない。予告は最初から数え直す。
 	if (gate.phase == REMOTE_RUN_PHASE_CLOSED && (motorpwmL || motorpwmR)) lack |= REMOTE_RUN_LACK_BUSY;
 	if (remoteGateWindowLeft(&gate, now) == 0U) lack |= REMOTE_RUN_LACK_WINDOW;

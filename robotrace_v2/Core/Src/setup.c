@@ -5,8 +5,6 @@
 #include "main.h"
 #include "analysisDisplay.h"
 #include "battery.h"
-#include "captureGate.h"
-#include "logTransfer.h"
 #include "control.h"
 #include "courseReturn.h"
 #include "motor.h"
@@ -19,34 +17,6 @@
 // グローバル変数の宣言、定義
 //====================================//
 SetupFlags setupFlags = {0}; // セットアップ状態を管理
-
-volatile CaptureMailbox captureMailbox = { .magic = 0x58355231U, .version = 2U };
-static CaptureGate captureGate;
-
-uint32_t captureSessionId(void) { return captureGate.session; }
-bool captureReserved(void) { return captureGate.session || captureGate.active || captureMailbox.waitId; }
-
-static bool captureReady(void)
-{
-    return initMSD && insertSD() && logRecoveryIsReady() && initIMU &&
-        isLineSensorCalibrationValid() && batteryVoltageValid &&
-        batteryVoltage_V >= 7.5f && batteryVoltage_V <= 8.4f &&
-        !autoStart && !emcStop && !motorpwmL && !motorpwmR &&
-        (optimalTrace == BOOST_NONE || optimalTrace == BOOST_PATH_CURVE);
-}
-
-bool captureCountdownAllowed(void)
-{
-    return !captureGate.session || (captureReady() && captureGate.mode == optimalTrace &&
-        logTransferMailbox.hostSession == captureGate.session &&
-        swValTact == SW_NONE && swValMainTact == SW_NONE);
-}
-
-void captureClearSession(void)
-{
-    if (captureGate.session) captureGate.blocked = true;
-    captureGate.session = 0;
-}
 
 // HY0020は0x08000200の記述子を読み、待機中だけPINをこのRAMへ書く。
 static volatile uint32_t blePairMailbox[2]; // 表示待機、PIN + 1（0は消去）
@@ -1143,40 +1113,15 @@ static void setup_start(void)
 		// 停止状態を維持
 		setTargetSpeed(0);
 
-		const bool eligible = captureReady() && !setupFlags.start && !testFlags.trace_test &&
-			!testFlags.motor_test && !calibratIMU && !calibrateMotorCurrent && !lineSensorPower;
-		captureMailbox.ready = eligible;
-		captureMailbox.millivolts = batteryVoltageValid ? (uint32_t)(batteryVoltage_V * 1000.f) : 0;
-		const bool armed = captureMailbox.ticket != 0;
-		const bool waiting = captureGate.active || captureMailbox.waitId;
-		const bool acknowledged = captureGate.active != 0;
-		const uint8_t stick = swValTact, mainKey = swValMainTact;
-		const bool remote = captureStep(&captureGate, &captureMailbox, HAL_GetTick(),
-			logTransferMailbox.hostSession, optimalTrace, eligible,
-			stick == SW_LEFT && mainKey == SW_NONE,
-			stick == SW_NONE && mainKey == SW_NONE && swValTactAD > 3800U);
-		if (armed != (captureMailbox.ticket != 0) || acknowledged != (captureGate.active != 0)) {
-			ssd1306_FillRectangle(0, 15, 127, 47, Black);
-			ssd1306_SetCursor(captureGate.active ? 5 : 30, 25);
-			ssd1306_printf(Font_11x18, captureMailbox.ticket ? "BLE 1 run" :
-				captureGate.active ? "BLE WAIT L" : "Ready?");
-		}
-		// While reserved, never fall through to manual PUSH or automatic RIGHT.
-		if (!remote && (waiting || captureGate.active || captureGate.blocked || captureMailbox.waitId)) break;
-		if (remote && !captureReady()) {
-			captureClearSession();
-			break;
-		}
 		const RemoteRunStart remoteStart = remoteRunTakeStart();
 		// PCの手放し運転を受付中、または中止に使った押下が続く間は、手動・自動の開始へ進まない。
 		if (remoteRunHoldsStart() && remoteStart == REMOTE_RUN_START_NONE) break;
 		const uint8_t startSwitch = remoteStart == REMOTE_RUN_START_CALIBRATE ? SW_RIGHT :
-			(remote || remoteStart == REMOTE_RUN_START_DIRECT) ? SW_PUSH : swValTact;
+			remoteStart == REMOTE_RUN_START_DIRECT ? SW_PUSH : swValTact;
 		if (startSwitch != SW_PUSH && startSwitch != SW_RIGHT) break;
 		setADC2Standby(false);
 		if (!setSetupIMUActive(true))
 		{
-			captureClearSession();
 			ssd1306_FillRectangle(0, 15, 127, 63, Black);
 			ssd1306_SetCursor(15, 25);
 			ssd1306_printf(Font_11x18, "Start NG");
@@ -1592,11 +1537,6 @@ void setup(void)
 	}
 
 	const bool showingBlePin = displayBlePairingPin();
-	if (pattern.display != HEX_START || showingBlePin || pattern.calibration != 1) {
-		captureMailbox.ready = 0U;
-		if (captureGate.active || captureMailbox.waitId)
-			captureCancel(&captureGate, &captureMailbox, HAL_GetTick());
-	}
 
 	// ページ番号表示
 	if (pattern.display != pattern.beforeHex)
