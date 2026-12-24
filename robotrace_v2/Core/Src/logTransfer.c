@@ -6,6 +6,7 @@
 #include "logBinary.h"
 #include "logTransfer.h"
 #include "logTransferColumn.h"
+#include "remoteRun.h"
 #include "ff.h"
 #include <stddef.h>
 
@@ -101,6 +102,7 @@ void logTransferSendSaved(uint16_t number)
         if (statusCallback) statusCallback(LOG_TRANSFER_SKIPPED);
         return; // SD原本は残るので、PCへは後でSDから取り込む。
     }
+    if (session == 0U) session = remoteRunAwaitReceiver(number); // 手放し運転だけ、PCの受信開始を待つ
     if (session == 0U) {
         if (statusCallback) statusCallback(LOG_TRANSFER_NO_RECEIVER);
         return; // PCが待機していない場合はSDへ触れない。

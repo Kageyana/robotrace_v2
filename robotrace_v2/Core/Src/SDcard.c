@@ -115,6 +115,7 @@ static uint16_t runImuCalibrationReadErrors = 0U;
 static uint16_t runLineSensorMax[NUM_SENSORS];
 static uint16_t runLineSensorMin[NUM_SENSORS];
 static bool runLineSensorCalibrationValid = false;
+static uint32_t runCaptureId;
 // ログ用に走行開始時の実設定値を保持し、停止後の設定変更を混入させない。
 static ShortcutSettings runShortcutSettings;
 // 手動走行の開始時点で固定した計画元。停止後の解析番号変更をログへ混入させない。
@@ -938,6 +939,7 @@ static void logBuildMetadata(void)
 
 	// 走行概要・参照ログ
 	setLogHeaderStr("binaryLogNumber", logFileNumber);
+	if (runCaptureId) setLogHeaderStr("captureId", (int32_t)runCaptureId);
 	setLogHeaderStrS("optimalTrace", logRunModeName(runLogMode, runSlipSourceLogNumber > 0));
 	setLogHeaderStrF("autoStart", autoStart);
 	if (autoRunState.currentPlanValid && autoStart > 0U)
@@ -1164,6 +1166,7 @@ void initLog(void)
 	memcpy(runLineSensorMax, lSensorMax, sizeof(runLineSensorMax));
 	memcpy(runLineSensorMin, lSensorMin, sizeof(runLineSensorMin));
 	runLineSensorCalibrationValid = isLineSensorCalibrationValid();
+	runCaptureId = captureSessionId();
 	runShortcutSettings = shortcutSettings;
 	runPrimaryLogNumber = 0;
 	runSlipSourceLogNumber = 0;

@@ -106,6 +106,25 @@
 			"detail": "選択中のELFを常駐スクリプト（robotrace-agent.py）経由でBLE書き込み・照合・再起動します。常駐スクリプトが動いていなければflash-full.pyで直接書き込みます。"
 		},
 		{
+			"type": "process",
+			"label": "BLE: Auto run",
+			"command": "python",
+			"args": [
+				"-u",
+				"${workspaceFolder}/../../STLink-bluetooth/robotrace-auto.py"
+			],
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated",
+				"clear": true
+			},
+			"detail": "電源を入れた機体へ自動で接続し、一次走行・解析・計画・二次走行まで無操作で行います。機体が自動で発進します。中止はCtrl+Cです。"
+		},
+		{
 			"label": "Build + Flash",
 			"dependsOrder": "sequence",
 			"dependsOn": [

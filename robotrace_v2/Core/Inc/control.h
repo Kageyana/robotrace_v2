@@ -103,6 +103,7 @@ extern uint8_t courseMarkerLog;
 
 // タイマ関連
 extern uint32_t cntRun;
+extern uint32_t goalTime;		// ゴールまたは停止までの走行時間[ms]
 extern int16_t countdown;
 //====================================//
 // プロトタイプ宣言

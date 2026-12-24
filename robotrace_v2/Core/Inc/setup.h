@@ -120,6 +120,11 @@ extern volatile bool autoStartCalibrationTurning; // 自動開始前の旋回校
 // プロトタイプ宣言
 //====================================//
 void setup(void);
+bool captureCountdownAllowed(void);
+void captureClearSession(void);
+uint32_t captureSessionId(void);
+bool captureReserved(void);
+bool setupLinePosition(float *position);
 void data_select(uint8_t *data, uint8_t button);
 void dataTuning(void *data, float add, float min, float max, uint8_t dir, uint8_t type);
 void dataTuningUD(int16_t *data, int16_t add, int16_t min, int16_t max);

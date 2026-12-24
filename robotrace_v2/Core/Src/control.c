@@ -12,6 +12,7 @@
 #include "encoder.h"
 #include "motor.h"
 #include "logTransfer.h"
+#include "remoteRun.h"
 #include "courseReturn.h"
 #include "fatfs.h"
 #include "battery.h"
@@ -684,6 +685,10 @@ void loopSystem(void)
 {
 	int16_t ret = 0;
 
+	remoteRunService();
+	// 手放し運転中にPCとの通信が途切れたら、機体だけで走り続けず停止する。
+	if (patternTrace > 10 && patternTrace < 100 && emcStop == 0U && remoteRunAborting()) emcStop = STOP_REMOTE;
+
     // 緊急停止処理
 	if (patternTrace > 10 && patternTrace < 100 && emcStop > 0)
 	{
@@ -695,6 +700,7 @@ void loopSystem(void)
 	switch (patternTrace)
 	{
 	case 0:
+		captureClearSession();
 		if ((setupFlags.start || autoStart) && blockRunStartIfNeeded())
 		{
 			break;
@@ -852,6 +858,16 @@ void loopSystem(void)
 
 	case 1:
 		// カウントダウンスタート
+		if (!captureCountdownAllowed() || remoteRunAborting()) {
+			motorCommandOut(0, 0);
+			countdown = 0;
+			remoteRunCancel(REMOTE_RUN_REASON_LINK);
+			setupFlags.start = 0;
+			captureClearSession();
+			showRunStartBlocked("BLE cancelled");
+			patternTrace = 103;
+			break;
+		}
 		if (modeDSP)
 		{
 			if (countdown == 2000)
@@ -870,13 +886,27 @@ void loopSystem(void)
 		if (!calibratIMU && IMU_CalibrationReady() && !calibrateMotorCurrent && countdown == 0)
 		{
 			updateBatteryVoltage(); // 走行開始直前の電圧を反映
+			if (!captureCountdownAllowed() || remoteRunAborting()) {
+				motorCommandOut(0, 0);
+				remoteRunCancel(REMOTE_RUN_REASON_LINK);
+				captureClearSession();
+				setupFlags.start = 0;
+				showRunStartBlocked("BLE cancelled");
+				patternTrace = 103;
+				break;
+			}
 			powerLineSensors(1);   // ラインセンサ点灯
 			pathFollowerCaptureRunStartSettings(); // SD有無に関係なく、今回の経路設定と周期を固定する
 			applyControlGainGroup(controlGainGroupForMode(optimalTrace)); // ログ作成前に実使用ゲインを確定
 
 			// SDカードに変数保存
 			// PIDゲインを記録
-			if(autoStart <= 1)
+			if (remoteRunActive())
+			{
+				// PCの速度設定はこの走行だけに使い、SDの保存値を書き換えない。旋回校正の結果だけ保存する。
+				if (remoteRunCalibrated() && initMSD) writeLinesenval();
+			}
+			else if(autoStart <= 1)
 			{
 				if (autoStart == 1 && initMSD)
 				{
@@ -911,6 +941,7 @@ void loopSystem(void)
 			{
 				ssd1306_StopDMA();	// 走行開始で画面更新停止
 			}
+			captureClearSession();
 			patternTrace = 11;
 		}
 		break;
@@ -1182,7 +1213,13 @@ void loopSystem(void)
 		motorCommandOutSynth(0, 0, 0);
 		powerLineSensors(0);
 		powerMarkerSensors(0);
-		
+
+		// 手放し運転が正常に終わったら、次走の指示を受けられる発進待ちへ戻る。
+		if (remoteRunFinish())
+		{
+			resetToStandby();
+			break;
+		}
 		// リセット待ち
 		if(swValTact == SW_PUSH)
 		{
@@ -1306,8 +1343,14 @@ void emergencyStop(void)
 		case STOP_LOCALIZATION:
 			ssd1306_printf(Font_7x10, "LOCALIZATION");
 			break;
+		case STOP_REMOTE:
+			ssd1306_printf(Font_7x10, "BLE LOST");
+			break;
 		}
 	}
+
+	// 手放し運転では、PCから止められない自動帰還を行わない。
+	if (remoteRunActive()) courseReturnStopTracking();
 
 	// 帰還する停止では、SD保存の完了だけ待って戻る。BLE送信は行わず、ログは後でSDから取り込む。
 	const bool returnPlanned = courseReturnCanBegin(emcStop) == COURSE_RETURN_START_OK;

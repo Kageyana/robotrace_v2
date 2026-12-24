@@ -17,6 +17,7 @@
 #define STOP_LINESENSOR_UNBRIGHT	5
 #define STOP_OVERSPEED          6
 #define STOP_LOCALIZATION       7
+#define STOP_REMOTE             8 // 手放し運転でPCの生存信号が途切れた、またはPCが停止を要求した
 
 #define STOP_COUNT_ENCODER_STOP	200		// エンコーダ停止
 #define STOP_COUNT_ANGLE_X	    100		// X方向の角速度変化
