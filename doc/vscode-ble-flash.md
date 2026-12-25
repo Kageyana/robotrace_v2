@@ -17,15 +17,15 @@ BLE用のPythonスクリプトは中継とOpenOCDを自動起動し、デバイ�
 
 ## 使用する環境
 
-- BLEプローブのチェックアウト: `D:\robotrace\STLink_bluetooth`
+- BLEプローブのチェックアウト: `D:\robotrace\STLink-bluetooth`
 - Python: PATH 上の `python`（Python 3.14）
 - OpenOCD: BLE書き込みとログ受信はユーザー環境変数 `PATH` から検索します。F5デバッグの `serverCwd` は `C:/tools/openocd/bin` を指定しています。別の場所にインストールした場合は `.vscode/launch.json` の `serverCwd` を更新してください。
 - 書き込みスクリプト: 同ディレクトリの `flash-full.py`（既定のストリーム実行）
 - 接続先: スクリプトに設定されているこの機体の既定DK。別のDKへ自動で切り替わりません。
 
-タスクでは、現在のワークスペースから `../../STLink_bluetooth` を参照します。フォルダー構成を変更した場合は `.vscode/tasks.json` のBLEタスク内のPythonとスクリプトのパスを変更してください。`type: process` を使用し、ELFパスを独立した引数で渡すため、空白を含むパスもシェルの引用符に依存しません。
+タスクでは、現在のワークスペースから `../../STLink-bluetooth` を参照します。フォルダー構成を変更した場合は `.vscode/tasks.json` のBLEタスク内のPythonとスクリプトのパスを変更してください。`type: process` を使用し、ELFパスを独立した引数で渡すため、空白を含むパスもシェルの引用符に依存しません。
 
-BLE環境の準備・DKのファームウェア・Windowsのペアリングは [BLEプローブのREADME](../../STLink_bluetooth/README.md) を参照してください。SWO用の `--swo-fast` は書き込みタスクには不要です。
+BLE環境の準備・DKのファームウェア・Windowsのペアリングは [BLEプローブのREADME](../../STLink-bluetooth/README.md) を参照してください。SWO用の `--swo-fast` は書き込みタスクには不要です。
 
 ## タスクの使い分け
 
