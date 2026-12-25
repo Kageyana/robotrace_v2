@@ -89,7 +89,7 @@ CLIでのSWD書込み・ST-Linkデバッグは許可済み。ただし機体とS
 - TIM3とADC/DMAがセンサーLED位相・取得を担当する。TIM6の運転時優先度は起動時に3へ変更し、TIM3=1・ADC DMA=2を優先する。制御入口で10素子と更新件数を固定し、途中の完成値は末尾で一括公開する。取得・制御・ログの責務を混ぜない。
 - `runMemory.h`はDISTANCE計画＋SLIP作業領域とPATH領域を静的unionで共有（60KiB以下）。停止中・ログ非記録中・FatFsロック下で旧計画を無効化して切り替える。ログ用メタデータは共有領域外。
 - リンカは`STM32F446XX_FLASH.ld`、スタック予約8KiB（`_Min_Stack_Size=0x2000`）を`_sbrk()`の上限にも使う。RAM/スタック変更は両構成の配置と実機最大使用量を別々に確認する。
-- ログI/Oの6KiBは走行中の2KiB×3本、停止中の先読み・XY補完で共有する。停止後の計画XYだけをRAM上の実計画から同じbinへ補完し、CRCの全件検証を維持する。詳細は[共有RAM](doc/shared-run-ram.md)・[ログ処理性能](doc/log-processing-performance.md)。
+- ログI/Oの12KiBは走行中の2KiB×6本、停止中の先読み・XY補完（先頭6KiB）で共有する。停止後の計画XYだけをRAM上の実計画から同じbinへ補完し、CRCの全件検証を維持する。詳細は[共有RAM](doc/shared-run-ram.md)・[ログ処理性能](doc/log-processing-performance.md)。
 
 ## 5. 制御・設定の参照先
 

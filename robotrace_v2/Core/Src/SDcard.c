@@ -63,23 +63,37 @@ typedef struct
 {
 	uint8_t (*buffers)[LOG_BUFFER_SIZE_BYTES];
 	uint8_t *activeBuffer;
-	uint8_t *flushBuffer;
-	uint8_t *pendingBuffer;
 	uint8_t *reservedBuffer;
 	uint32_t activeLength;
-	uint32_t flushLength;
-	uint32_t pendingLength;
-	volatile bool flushPending;
-	volatile bool pendingPending;
+	uint32_t activeIndex;		// 記入中のバッファ番号。番号順に一巡して使う
+	uint32_t flushIndex;		// 次にSDへ書くバッファ番号。書込側だけが進める
+	volatile uint32_t queued;	// 書き込み中と書き込み待ちの本数
 	volatile bool overflow;
 	volatile bool writeFailed;
 	bool recordFailed;
 } LogBufferWriter;
 
 static LogBufferWriter logBufferWriter;
+
+// 走行中のSD書込の計測値。保存できた走行はbinのヘッダへ残し、失敗した走行はRAMから読む。
+#define LOG_WRITE_STATS_VERSION 1U
+typedef struct
+{
+	uint32_t version;
+	uint32_t writeMaxMs;	// 1回のf_writeの最長時間[ms]
+	uint32_t writeMaxAtMs;	// 最長だったf_writeを始めた走行時刻[ms]
+	uint32_t taskGapMaxMs;	// 記録中の書込処理の最大間隔[ms]。f_writeの間は除き、メインループの遅れを表す
+	uint32_t queueMax;		// 書き込み待ちの最大本数
+	uint32_t overflowAtMs;	// 空きがなくなった走行時刻[ms]。0はあふれなし
+} LogWriteStats;
+_Static_assert(LOG_BINARY_WRITE_STATS_OFFSET + sizeof(LogWriteStats) <= LOG_BINARY_HEADER_BYTES, "write stats must fit in the log header");
+static volatile LogWriteStats logWriteStats;
+static uint32_t logWriteTaskTick;		// 直前の書込処理を終えた時刻[ms]
+static bool logWriteTaskTickValid;
+
 LogIoMemory logIoMemory;
 #define logBuffers (logIoMemory.logging)
-_Static_assert(sizeof(logIoMemory) == 6144U, "shared log I/O memory must remain 6 KiB");
+_Static_assert(sizeof(logIoMemory) == 12288U, "shared log I/O memory must remain 12 KiB");
 #if ROBOTRACE_LOG_PERFORMANCE
 volatile LogPerformanceStats logPerformanceStats;
 #endif
@@ -142,7 +156,7 @@ static bool logPatchPathXY(const LogBinaryHeader *header);
 //====================================//
 /////////////////////////////////////////////////////////////////////
 // モジュール名 logBufferWriterInit
-// 処理概要     3本の整列ログバッファとキュー状態を初期化する
+// 処理概要     整列ログバッファとキュー状態を初期化する
 // 引数         writer: ログバッファ状態
 // 戻り値       なし
 /////////////////////////////////////////////////////////////////////
@@ -151,14 +165,11 @@ static inline void logBufferWriterInit(
 {
 	writer->buffers = buffers;
 	writer->activeBuffer = writer->buffers[0];
-	writer->flushBuffer = writer->buffers[1];
-	writer->pendingBuffer = writer->buffers[2];
 	writer->reservedBuffer = NULL;
 	writer->activeLength = 0U;
-	writer->flushLength = 0U;
-	writer->pendingLength = 0U;
-	writer->flushPending = false;
-	writer->pendingPending = false;
+	writer->activeIndex = 0U;
+	writer->flushIndex = 0U;
+	writer->queued = 0U;
 	writer->overflow = false;
 	writer->writeFailed = false;
 	writer->recordFailed = false;
@@ -166,30 +177,14 @@ static inline void logBufferWriterInit(
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 logBufferWriterFindFreeBuffer
-// 処理概要     書き込み中・書き込み待ちではないバッファを探す
+// 処理概要     記入中の次の番号が、書き込み中・書き込み待ちでなければ返す
 // 引数         writer: ログバッファ状態
 // 戻り値       空きバッファ。空きがない場合はNULL
 /////////////////////////////////////////////////////////////////////
 static inline uint8_t *logBufferWriterFindFreeBuffer(LogBufferWriter *writer)
 {
-	for (uint32_t i = 0U; i < LOG_BUFFER_COUNT; i++)
-	{
-		uint8_t *buffer = writer->buffers[i];
-		if (buffer == writer->activeBuffer || buffer == writer->reservedBuffer)
-		{
-			continue;
-		}
-		if (writer->flushPending && buffer == writer->flushBuffer)
-		{
-			continue;
-		}
-		if (writer->pendingPending && buffer == writer->pendingBuffer)
-		{
-			continue;
-		}
-		return buffer;
-	}
-	return NULL;
+	if (writer->queued >= LOG_BUFFER_COUNT - 1U) return NULL;
+	return writer->buffers[(writer->activeIndex + 1U) % LOG_BUFFER_COUNT];
 }
 
 static inline bool logBufferWriterRotateFullBuffer(LogBufferWriter *writer);
@@ -248,26 +243,15 @@ static inline bool logBufferWriterBeginRecord(LogBufferWriter *writer, uint32_t 
 static inline bool logBufferWriterRotateFullBuffer(LogBufferWriter *writer)
 {
 	if (writer->reservedBuffer == NULL || writer->activeLength != LOG_BUFFER_SIZE_BYTES ||
-		(writer->flushPending && writer->pendingPending))
+		writer->queued >= LOG_BUFFER_COUNT - 1U)
 	{
 		writer->overflow = true;
 		writer->recordFailed = true;
 		return false;
 	}
 
-	if (writer->flushPending)
-	{
-		writer->pendingBuffer = writer->activeBuffer;
-		writer->pendingLength = LOG_BUFFER_SIZE_BYTES;
-		writer->pendingPending = true;
-	}
-	else
-	{
-		writer->flushBuffer = writer->activeBuffer;
-		writer->flushLength = LOG_BUFFER_SIZE_BYTES;
-		writer->flushPending = true;
-	}
-
+	writer->queued++;
+	writer->activeIndex = (writer->activeIndex + 1U) % LOG_BUFFER_COUNT;
 	writer->activeBuffer = writer->reservedBuffer;
 	writer->reservedBuffer = NULL;
 	writer->activeLength = 0U;
@@ -399,35 +383,22 @@ static inline bool logBufferWriterWriteSucceeded(
 	}
 
 	writer->writeFailed = true;
-	writer->flushPending = false;
-	writer->pendingPending = false;
-	writer->flushLength = 0U;
-	writer->pendingLength = 0U;
+	writer->queued = 0U;
 	writer->reservedBuffer = NULL;
 	return false;
 }
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 logBufferWriterCompleteWrite
-// 処理概要     書き込み済みバッファを解放して次の待ちバッファを昇格する
+// 処理概要     書き込み済みバッファを解放して次の番号へ進める
 // 引数         writer: ログバッファ状態
 // 戻り値       なし
 /////////////////////////////////////////////////////////////////////
 static inline void logBufferWriterCompleteWrite(LogBufferWriter *writer)
 {
-	if (writer->pendingPending)
-	{
-		writer->flushBuffer = writer->pendingBuffer;
-		writer->flushLength = writer->pendingLength;
-		writer->pendingPending = false;
-		writer->pendingLength = 0U;
-		writer->flushPending = true;
-	}
-	else
-	{
-		writer->flushPending = false;
-		writer->flushLength = 0U;
-	}
+	if (writer->queued == 0U) return;
+	writer->flushIndex = (writer->flushIndex + 1U) % LOG_BUFFER_COUNT;
+	writer->queued--;
 }
 
 /////////////////////////////////////////////////////////////////////
@@ -680,7 +651,7 @@ uint8_t *sd_log_transfer_workspace(size_t *bytes)
 {
     if (bytes) *bytes = 0U;
     if (!bytes || !sd_fatfs_locked || sd_analysis_active || modeLOG || logTempOpen ||
-        logBufferWriter.flushPending || logBufferWriter.pendingPending) return NULL;
+        logBufferWriter.queued != 0U) return NULL;
     // Final close makes the old queue contents disposable until initLog().
     *bytes = sizeof(logIoMemory.patch);
     return logIoMemory.patch;
@@ -1154,6 +1125,9 @@ static void logBuildMetadata(void)
 /////////////////////////////////////////////////////////////////////
 void initLog(void)
 {
+	memset((void *)&logWriteStats, 0, sizeof(logWriteStats));
+	logWriteStats.version = LOG_WRITE_STATS_VERSION;
+	logWriteTaskTickValid = false;
 	FRESULT fresult;		// f_write status
 	// 開始時に列定義とレコード長を固定し、途中のモード参照で混在させない。
 	runLogMode = optimalTrace;
@@ -1249,6 +1223,7 @@ bool writeLogBufferPuts(void)
 		if (!logBufferWriterBeginRecord(&logBufferWriter, runLogSchema->recordBytes))
 		{
 			logOverflow = true;
+			logWriteStats.overflowAtMs = cntRun;
 			dbg_overflow++;
 			return false;
 		}
@@ -1279,12 +1254,14 @@ bool writeLogBufferPuts(void)
 		if (logBufferWriterEndRecord(&logBufferWriter))
 		{
 			cntSend++;
+			if (logBufferWriter.queued > logWriteStats.queueMax) logWriteStats.queueMax = logBufferWriter.queued;
 			pathFollowerResetCorrectionLog();
 			return true;
 		}
 		else
 		{
 			logOverflow = true;
+			logWriteStats.overflowAtMs = cntRun;
 			dbg_overflow++;
 		}
 	}
@@ -1311,19 +1288,35 @@ void writeLogPuts(void)
 	{
 		return; // skip while SD is locked
 	}
-	if (!modeLOG && !logBufferWriter.flushPending)
+	if (!modeLOG && logBufferWriter.queued == 0U)
 	{
 		return; // skip if no pending write
 	}
 
-	if (logBufferWriter.flushPending)
+	const uint32_t taskTick = HAL_GetTick();
+	// 停止動作中は書込処理を呼ばないため、記録中の間隔だけを測る。
+	if (modeLOG && logWriteTaskTickValid && taskTick - logWriteTaskTick > logWriteStats.taskGapMaxMs)
+	{
+		logWriteStats.taskGapMaxMs = taskTick - logWriteTaskTick;
+	}
+	logWriteTaskTick = taskTick;
+	logWriteTaskTickValid = true;
+
+	if (logBufferWriter.queued != 0U)
 	{
 		if (!sd_fatfs_try_lock())
 		{
 			return;
 		}
-		uint32_t writeLength = logBufferWriter.flushLength;
-		fresult = f_write(&fil_W, logBufferWriter.flushBuffer, (UINT)writeLength, &writtenlog);
+		const uint32_t writeLength = LOG_BUFFER_SIZE_BYTES;
+		const uint32_t writeAt = cntRun;
+		fresult = f_write(&fil_W, logBufferWriter.buffers[logBufferWriter.flushIndex], (UINT)writeLength, &writtenlog);
+		logWriteTaskTick = HAL_GetTick();
+		if (logWriteTaskTick - taskTick > logWriteStats.writeMaxMs)
+		{
+			logWriteStats.writeMaxMs = logWriteTaskTick - taskTick;
+			logWriteStats.writeMaxAtMs = writeAt;
+		}
 		if (fresult != FR_OK || writtenlog != (UINT)writeLength)
 		{
 			uint32_t primask = __get_PRIMASK();
@@ -1346,6 +1339,23 @@ void writeLogPuts(void)
 }
 
 
+/////////////////////////////////////////////////////////////////////
+// モジュール名 logPutWriteStats
+// 処理概要     走行中のSD書込の計測値を、作成済みヘッダの未使用領域へ加えてCRCを更新する
+// 引数         bytes: logBinaryEncodeHeaderで作成した512 Bヘッダ
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+static void logPutWriteStats(uint8_t bytes[LOG_BINARY_HEADER_BYTES])
+{
+	const uint32_t values[] = {logWriteStats.version, logWriteStats.writeMaxMs, logWriteStats.writeMaxAtMs,
+		logWriteStats.taskGapMaxMs, logWriteStats.queueMax, logWriteStats.overflowAtMs};
+	_Static_assert(sizeof(values) == sizeof(LogWriteStats), "write stats layout mismatch");
+	for (uint32_t i = 0U; i < sizeof(values) / sizeof(values[0]); i++)
+	{
+		logBinaryPut32(bytes + LOG_BINARY_WRITE_STATS_OFFSET + i * 4U, values[i]);
+	}
+	logBinaryPut32(bytes + 40, logBinaryHeaderCrc(bytes));
+}
 /////////////////////////////////////////////////////////////////////
 // モジュール名 endTempFile
 // 処理概要     一時ファイル終了処理
@@ -1371,7 +1381,7 @@ bool endLog(void)
 	if (!logTempOpen) return false;
 	FRESULT fresult;
 	UINT writtenlog;
-	while (logBufferWriter.flushPending || logBufferWriter.pendingPending) // 確定処理前に保留中の書込を完了する
+	while (logBufferWriter.queued != 0U) // 確定処理前に保留中の書込を完了する
 	{
 		writeLogPuts();
 	}
@@ -1425,6 +1435,7 @@ bool endLog(void)
         f_write(&fil_W, runLogSchema->text, header.schemaBytes, &writtenlog) != FR_OK || writtenlog != header.schemaBytes ||
 		f_write(&fil_W, columnTitle, header.metadataBytes, &writtenlog) != FR_OK || writtenlog != header.metadataBytes) goto finish;
 	logBinaryEncodeHeader(logBuffers[0], &header);
+	logPutWriteStats(logBuffers[0]);
 	if (f_lseek(&fil_W, 0U) != FR_OK ||
 		f_write(&fil_W, logBuffers[0], LOG_BINARY_HEADER_BYTES, &writtenlog) != FR_OK || writtenlog != LOG_BINARY_HEADER_BYTES ||
 		f_sync(&fil_W) != FR_OK) goto finish;
@@ -1566,7 +1577,7 @@ static bool logCheckStoredHeaders(void)
 /////////////////////////////////////////////////////////////////////
 bool logPrepareBinaryStorage(void)
 {
-    if (modeLOG || logTempOpen || logBufferWriter.flushPending || logBufferWriter.pendingPending ||
+    if (modeLOG || logTempOpen || logBufferWriter.queued != 0U ||
         !sd_fatfs_lock(500U)) { logRecoveryReady = false; return false; }
     logTempWarning = false;
     bool result = logCheckStoredHeaders();
@@ -1812,5 +1823,5 @@ bool sdRepairSparseSettings(int *values, const bool *present,
 /////////////////////////////////////////////////////////////////////
 bool logStorageCanRead(void)
 {
-    return !modeLOG && !logTempOpen && !logBufferWriter.flushPending && !logBufferWriter.pendingPending;
+    return !modeLOG && !logTempOpen && logBufferWriter.queued == 0U;
 }
