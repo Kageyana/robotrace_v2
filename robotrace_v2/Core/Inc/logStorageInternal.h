@@ -13,13 +13,16 @@
 // 保存と停止中読込で共用するI/O領域の寸法。書込キューの実装はSDcard.c内に置く。
 #define LOG_BUFFER_SECTOR_SIZE_BYTES 512U
 #define LOG_BUFFER_SIZE_BYTES (4U * LOG_BUFFER_SECTOR_SIZE_BYTES)
-#define LOG_BUFFER_COUNT 3U
+// 走行中のSD書込の遅れを吸収する本数。記入中の1本を除く5本、PATH系の記録が最も密な区間で約90 ms分をためられる。
+#define LOG_BUFFER_COUNT 6U
+// 停止後の計画XY補完とログ送信で使う範囲[B]。走行中の本数とは独立に保つ。
+#define LOG_PATCH_BYTES 6144U
 
 #define LOG_COLUMN_TITLE_BUFFER_SIZE 4096U
 typedef union {
     uint8_t logging[LOG_BUFFER_COUNT][LOG_BUFFER_SIZE_BYTES];
     struct { uint8_t input[4096]; } stopped;
-    uint8_t patch[LOG_BUFFER_COUNT * LOG_BUFFER_SIZE_BYTES];
+    uint8_t patch[LOG_PATCH_BYTES];
 } LogIoMemory;
 //====================================//
 // グローバル変数の宣言、定義
