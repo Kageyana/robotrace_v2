@@ -17,6 +17,7 @@
 #include "logTransfer.h"
 #include "markerSensor.h"
 #include "pathFollower.h"
+#include "pathSlip.h"
 #include "sd_functions.h"
 #include "stdio.h"
 #include <math.h>
@@ -1042,8 +1043,10 @@ static void logBuildMetadata(void)
 	setLogHeaderStr("pathWhiteMapVersion", PATH_WHITE_MAP_VERSION);
 	setLogHeaderStr("pathFusionEstimator", PATH_FUSION_ESTIMATOR_VERSION);
 	setLogHeaderStr("pathProgressPolicyVersion", PATH_PROGRESS_POLICY_VERSION);
+	setLogHeaderStr("pathSlipModelVersion", PATH_SLIP_MODEL_VERSION);
 	setLogHeaderStr("pathYawFeedForwardVersion", PATH_CURVE_YAW_FF_VERSION);
 	setLogHeaderStrFPrecision("pathYawPreviewTime_ms", PATH_CURVE_YAW_PREVIEW_TIME_MS, 2U);
+	setLogHeaderStrFPrecision("pathSpeedPreviewTime_ms", PATH_SPEED_PREVIEW_TIME_MS, 2U);
 	setLogHeaderStrS("pathYawSpeedSource", "encoder_1ms");
 	setLogHeaderStr("pathUnmatchedAccelHoldVersion", PATH_UNMATCHED_ACCEL_HOLD_VERSION);
 	setLogHeaderStr("pathObservationNoLineStopMs", PATH_OBSERVATION_STOP_MS);

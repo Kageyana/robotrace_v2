@@ -127,14 +127,16 @@ void pathProgressReset(void)
 /////////////////////////////////////////////////////////////////////
 // モジュール名 pathProgressPredict1ms
 // 処理概要     位置補正を含めない観測履歴用の相対移動を更新する
-// 引数         distanceMm: 生車輪距離[mm/1ms], gyroRadPerSec: 実角速度[rad/s]
+// 引数         distanceMm: 機体前方への対地移動量[mm/1ms], rightMm: 機体右方への対地移動量[mm/1ms]
+//              gyroRadPerSec: 実角速度[rad/s]
 // 戻り値       なし
 /////////////////////////////////////////////////////////////////////
-void pathProgressPredict1ms(float distanceMm, float gyroRadPerSec)
+void pathProgressPredict1ms(float distanceMm, float rightMm, float gyroRadPerSec)
 {
     progress.tick++;
     if (progress.diagnostics.matchAge_ms < UINT16_MAX) progress.diagnostics.matchAge_ms++;
-    progress.predictionValid = isfinite(distanceMm) && isfinite(gyroRadPerSec) && distanceMm >= 0.0f;
+    progress.predictionValid = isfinite(distanceMm) && isfinite(rightMm) &&
+        isfinite(gyroRadPerSec) && distanceMm >= 0.0f;
     if (!progress.predictionValid)
     {
         progressClearHistory();
@@ -142,9 +144,10 @@ void pathProgressPredict1ms(float distanceMm, float gyroRadPerSec)
         return;
     }
     progress.odomHeading = progressWrap(progress.odomHeading + gyroRadPerSec * 0.001f);
-    progress.odomX += distanceMm * sinf(progress.odomHeading);
-    progress.odomY += distanceMm * cosf(progress.odomHeading);
-    progress.distance += distanceMm;
+    float sine = sinf(progress.odomHeading), cosine = cosf(progress.odomHeading);
+    progress.odomX += distanceMm * sine + rightMm * cosine;
+    progress.odomY += distanceMm * cosine - rightMm * sine;
+    progress.distance += hypotf(distanceMm, rightMm);
 }
 
 /////////////////////////////////////////////////////////////////////

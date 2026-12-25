@@ -14,7 +14,6 @@
 #define DISPLAY_INIT_DMA_TIMEOUT_MS 200U // 初期化・設定画面で表示DMAの完了を待つ上限[ms]。
 #define ADC2_MODE_TIMEOUT_MS 10U // 切替後のDMA完了待ち上限[ms]。待機時はTIM3の1ms周期、連続取得時は電流の32点平均を更新する。
 #define RUN_STOP_HOLD_MS 1000U // 停止検出後、速度目標0のPID出力を継続する時間[ms]。メイン処理で経過を判定する。
-#define GOAL_STOP_DECEL_MPS2 14.0F // ゴール後に目標速度を下げる減速度[m/s²]。ゴール速度3.2m/s以下でゴールマーカーから500mm以内に停止する見積もり（判定遅れ約70mm、追従遅れ20msを含む）。ゴール確認時の平均エンコーダ速度から1ms時刻で傾斜を作り、段差指令による全力逆転・車輪スリップを避ける。1パルス/ms未満の目標は0にする。
 #define AUTO_RUN_LOG_STATUS_DISPLAY_MS 1000U // 自動走行で次の解析画面に切り替わるまで、ログ保存・送信結果を表示する時間[ms]。
 #define RUN_START_COUNTDOWN_MS 3000 // 走行前カウントダウンの時間[ms]。1ms周期で減算する。
 #define RUN_START_CALIBRATION_DELAY_MS 2000 // カウント開始からIMU・電流校正開始までの待機時間[ms]。カウント終了後も校正正常完了まで停止する。
@@ -103,6 +102,7 @@ extern uint8_t courseMarkerLog;
 
 // タイマ関連
 extern uint32_t cntRun;
+extern uint32_t goalTime;		// ゴールまたは停止までの走行時間[ms]
 extern int16_t countdown;
 //====================================//
 // プロトタイプ宣言

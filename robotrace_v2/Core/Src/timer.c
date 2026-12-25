@@ -334,8 +334,9 @@ void Interrupt1ms(void)
 	}
 	else if (patternTrace == PATTERN_GOAL_STOP)
 	{
-		// ゴール後の減速は一次走行と同じ角速度FBライン追従＋左右輪速度PID。停止保持用に平均速度PIDも更新する。
+		// ゴール後は一次走行と同じ角速度FBライン追従＋左右輪速度PID。操舵が効くようブレーキをタイヤの滑らない範囲に収める。
 		controlLineTraceOmegaWheels1ms();
+		limitWheelBrakeForSteering();
 		motorControlSpeed();
 	}
 	else if(patternTrace < 12 || patternTrace > 100)

@@ -8,6 +8,7 @@
 #include "autoRun.h"
 #include "calibrationConstants.h"
 #include "PIDcontrol.h"
+#include "pathSlip.h"
 #include "SDcard.h"
 #include "control.h"
 #include "courseAnalysis.h"
@@ -236,6 +237,8 @@ static uint32_t runRouteGeometryCrc32 = 0U;
 static float runLoopPeriodMm = 0.0f;
 static bool runStartSettingsValid = false;
 static PathPose pathPose;
+static PathSlipState pathSlip;
+static float pathCourseHeadingDeg = 0.0f; // 機体の方位から経路の横滑り角を除いた進行方向[deg]
 static PathFollowerState followerState = PATH_STATE_INACTIVE;
 static uint16_t routeIndex = 0U;
 static uint16_t lostCount = 0U;
@@ -1297,6 +1300,26 @@ static void pathSelectWeakWhiteSample(const PathWeakWhiteCandidates *pending)
 }
 
 /////////////////////////////////////////////////////////////////////
+// モジュール名 pathGroundPosition
+// 処理概要     一次ログの車輪距離によるXYの増分へ滑りを加え、対地位置を積算する
+// 引数         slip: 滑りの状態, previous/row: 直前と現在の行（XY[mm]・方位[deg]・時刻[ms]）
+//              x/y: 積算する対地位置[mm]
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+static void pathGroundPosition(PathSlipState *slip, const LogSourceRow *previous,
+    const LogSourceRow *row, float *x, float *y)
+{
+    float heading = (previous->imuAngleZ + row->imuAngleZ) * 0.5f * DEG2RAD;
+    float headingSin = sinf(heading), headingCos = cosf(heading);
+    float wheelMm = (row->x - previous->x) * headingSin + (row->y - previous->y) * headingCos;
+    float periodMs = fmaxf(1.0f, (float)(row->cntlog - previous->cntlog));
+    float forwardMm, rightMm;
+    pathSlipStep(slip, wheelMm, (row->imuAngleZ - previous->imuAngleZ) * DEG2RAD, periodMs, &forwardMm, &rightMm);
+    *x += forwardMm * headingSin + rightMm * headingCos;
+    *y += forwardMm * headingCos - rightMm * headingSin;
+}
+
+/////////////////////////////////////////////////////////////////////
 // モジュール名 pathCollectWhiteSample
 // 処理概要     通常観測は車軸最近点を登録し、弱い観測だけを後続区間の確定まで保留する
 // 引数         row: 一次ログの観測と位置[mm]・方位[deg]、pending: 1区間の候補
@@ -1429,10 +1452,20 @@ static int16_t routeBuildFromLogImpl(int logNumber, uint8_t shortcutLevel, uint8
         bool inCross = false;
         float crossStartMm = 0.0f, crossEndMm = -CROSS_STRAIGHT_MM - 1.0f;
         LogSourceRow row;
+        PathSlipState slip;
+        pathSlipReset(&slip);
+        LogSourceRow previousRow = {0};
+        float groundX = 0.0f, groundY = 0.0f;
         while (logSourceNext(&file, &row)) {
-            float x = row.x, y = row.y, pulse = (float)row.encTotalOptimal;
-            if (!isfinite(x) || !isfinite(y) || !isfinite(pulse) ||
+            float pulse = (float)row.encTotalOptimal;
+            if (!isfinite(row.x) || !isfinite(row.y) || !isfinite(row.imuAngleZ) || !isfinite(pulse) ||
                 pulse < previousPulse) { resultCode = -11; goto failed; }
+            // ログのXYは車輪距離のまま保ち、経路と白線地図だけを滑りを含む対地位置で作る。
+            pathGroundPosition(&slip, &previousRow, &row, &groundX, &groundY);
+            previousRow = row;
+            row.x = groundX;
+            row.y = groundY;
+            float x = row.x, y = row.y;
             totalLength += pathPointDistance(previousX, previousY, x, y);
             previousX = lastX = x; previousY = lastY = y; previousPulse = pulse;
             parsedRows++;
@@ -1655,7 +1688,7 @@ static bool pathFindLineMatch(float sensorX_mm, float sensorY_mm, uint16_t neare
 	for (uint16_t i = begin; i < lastPoint; i++)
 	{
 		float segmentHeadingError = pathWrapDeg(
-			((float)lineRoute[i].heading_cdeg * 0.01f) - pathPose.heading_deg);
+			((float)lineRoute[i].heading_cdeg * 0.01f) - pathCourseHeadingDeg);
 		if (!pathPolicyAssociationAllowed((float)driveRouteArcMm[i], maximumArcMm,
 			segmentHeadingError, PATH_ASSOCIATION_HEADING_MAX_DEG)) continue;
 		if (whiteRoute[i].valid == 0U || whiteRoute[i + 1U].valid == 0U) continue;
@@ -1745,6 +1778,8 @@ void pathFollowerReset(void)
 		return;
 	}
 	memset(&pathPose, 0, sizeof(pathPose));
+	pathSlipReset(&pathSlip);
+	pathCourseHeadingDeg = 0.0f;
 	routeIndex = 0U;
 	lostCount = 0U;
 	rejoinCount = 0U;
@@ -1803,13 +1838,17 @@ void pathFollowerUpdatePose1ms(int32_t encoderPulse, float gyroDegPerSec)
 	float middleHeading = pathPose.heading_deg + correctedGyro * 0.0005f;
 	pathPose.heading_deg = pathWrapDeg(pathPose.heading_deg + correctedGyro * 0.001f);
 	float distanceMm = (float)encoderPulse / PULSE_MILLIMETER;
-	pathProgressPredict1ms(distanceMm, gyroDegPerSec * DEG2RAD);
+	// 車輪の移動量は速度の実測値として使い、位置には前後・横の滑りを含む対地移動量を使う。
 	observationStepDistanceMm = distanceMm;
-	if (distanceMm > 0.0f) pathTravelMm += distanceMm;
+	float forwardMm, rightMm;
+	pathSlipStep(&pathSlip, distanceMm, correctedGyro * 0.001f * DEG2RAD, 1.0f, &forwardMm, &rightMm);
+	pathProgressPredict1ms(forwardMm, rightMm, gyroDegPerSec * DEG2RAD);
+	if (forwardMm > 0.0f) pathTravelMm += hypotf(forwardMm, rightMm);
 	float headingRad = pathPose.heading_deg * DEG2RAD;
-	pathPose.x_mm += distanceMm * sinf(headingRad);
-	pathPose.y_mm += distanceMm * cosf(headingRad);
-	if (fusionActive) pathFusionFilterPredict(&whiteFusionFilter, distanceMm, middleHeading * DEG2RAD);
+	float headingSin = sinf(headingRad), headingCos = cosf(headingRad);
+	pathPose.x_mm += forwardMm * headingSin + rightMm * headingCos;
+	pathPose.y_mm += forwardMm * headingCos - rightMm * headingSin;
+	if (fusionActive) pathFusionFilterPredict(&whiteFusionFilter, forwardMm, rightMm, middleHeading * DEG2RAD);
 }
 
 /////////////////////////////////////////////////////////////////////
@@ -1867,11 +1906,20 @@ void pathFollowerUpdateTarget1ms(void)
 	float nearestDistance = pathPointDistance(pathPose.x_mm, pathPose.y_mm,
 		driveRoute[routeIndex].x_mm, driveRoute[routeIndex].y_mm);
 	float maximumArcMm = pathTravelMm + PATH_ASSOCIATION_PROGRESS_MARGIN_MM;
+	// 経路の接線は進行方向を表す。機体の方位から、経路の曲率で決まる横滑り角を除いて比べる。
+	float slipSpeedMps = isfinite(observationStepDistanceMm) ?
+		fminf(PATH_CURVE_MAX_SPEED_MPS, fmaxf(0.0f, observationStepDistanceMm)) : 0.0f;
+	float slipWindowMm = (float)activeSettings->lookaheadBaseMm;
+	float slipAngleDeg = pathSlipCurveAngleRad(slipSpeedMps,
+		pathCurvatureAtArcWindow(routeIndex, slipWindowMm, 0.0f)) * RAD2DEG;
+	pathCourseHeadingDeg = pathWrapDeg(pathPose.heading_deg - slipAngleDeg);
+	float slipHeadingDeg = fminf(PATH_SLIP_HEADING_MAX_RAD * RAD2DEG,
+		fmaxf(-PATH_SLIP_HEADING_MAX_RAD * RAD2DEG, slipAngleDeg));
 	bool associationValid = false;
 	for (uint16_t i = begin; i <= end; i++)
 	{
 		float candidateHeadingError = pathWrapDeg(
-			((float)driveRoute[i].heading_cdeg * 0.01f) - pathPose.heading_deg);
+			((float)driveRoute[i].heading_cdeg * 0.01f) - pathCourseHeadingDeg);
 		if (!pathPolicyAssociationAllowed((float)driveRouteArcMm[i], maximumArcMm,
 			candidateHeadingError, PATH_ASSOCIATION_HEADING_MAX_DEG)) continue;
 		float distance = pathPointDistance(pathPose.x_mm, pathPose.y_mm, driveRoute[i].x_mm, driveRoute[i].y_mm);
@@ -2027,7 +2075,7 @@ void pathFollowerUpdateTarget1ms(void)
 		((float)activeSettings->lookaheadPerMpsMm * targetSpeedMps);
 	float nearestHeadingRad = (float)driveRoute[nearest].heading_cdeg * 0.01f * DEG2RAD;
 	float nearestHeadingError = pathWrapDeg(
-		((float)driveRoute[nearest].heading_cdeg * 0.01f) - pathPose.heading_deg);
+		((float)driveRoute[nearest].heading_cdeg * 0.01f) - pathPose.heading_deg + slipHeadingDeg);
 	float dx = pathPose.x_mm - (float)driveRoute[nearest].x_mm;
 	float dy = pathPose.y_mm - (float)driveRoute[nearest].y_mm;
 	float lateralError = (dx * cosf(nearestHeadingRad)) - (dy * sinf(nearestHeadingRad));
@@ -2035,7 +2083,11 @@ void pathFollowerUpdateTarget1ms(void)
 	float measuredSpeedMps = isfinite(observationStepDistanceMm) ?
 		fminf(PATH_CURVE_MAX_SPEED_MPS, fmaxf(0.0f, observationStepDistanceMm)) : 0.0f;
 	float curvature = pathCurvatureAtArcWindow(nearest, lookaheadMm, measuredSpeedMps);
-	targetSpeedMps = (float)driveRoute[nearest].speed_cms * 0.01f;
+	// 自己位置は実際の位置へ合わせ、速度の応答遅れは読む位置の先行で補う。
+	float speedArcMm = (float)driveRouteArcMm[nearest] + measuredSpeedMps * PATH_SPEED_PREVIEW_TIME_MS;
+	uint16_t speedIndex = nearest;
+	while (speedIndex + 1U < routeCount && (float)driveRouteArcMm[speedIndex + 1U] <= speedArcMm) speedIndex++;
+	targetSpeedMps = (float)driveRoute[speedIndex].speed_cms * 0.01f;
 	float feedForwardSpeedMps = measuredSpeedMps;
 	float feedForwardDegPerSec = (feedForwardSpeedMps * 1000.0f) * curvature * RAD2DEG;
 	float kLateral = (float)activeSettings->kLateral_x100 * 0.01f;

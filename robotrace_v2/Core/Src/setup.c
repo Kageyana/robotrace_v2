@@ -9,6 +9,7 @@
 #include "courseReturn.h"
 #include "motor.h"
 #include "pathFollower.h"
+#include "remoteRun.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -1075,8 +1076,10 @@ static void setup_start(void)
 	}
 
 	// 自動開始の旋回が完了しない場合は、走行へ進まず停止する。
-	if (autoStartAfterCalibration && pattern.calibration >= 4 &&
-		pattern.calibration <= 5 && setupTimer.cntSetup1 > 5000)
+	// 手放し運転では、PCとの通信が途切れた場合やスイッチ操作でも旋回を止める。
+	const bool remoteAbort = autoStartAfterCalibration && remoteRunAborting();
+	if (remoteAbort || (autoStartAfterCalibration && pattern.calibration >= 4 &&
+		pattern.calibration <= 5 && setupTimer.cntSetup1 > 5000))
 	{
 		finishLineSensorCalibration();
 		autoStartCalibrationTurning = false;
@@ -1086,9 +1089,11 @@ static void setup_start(void)
 		testFlags.trace_test = false;
 		autoStartAfterCalibration = false;
 		pattern.calibration = 1;
+		if (remoteRunActive())
+			remoteRunCancel(remoteAbort ? REMOTE_RUN_REASON_LINK : REMOTE_RUN_REASON_CALIBRATION);
 		ssd1306_FillRectangle(0, 15, 127, 63, Black);
 		ssd1306_SetCursor(0, 16);
-		ssd1306_printf(Font_11x18, "Calib T/O");
+		ssd1306_printf(Font_11x18, remoteAbort ? "BLE stop" : "Calib T/O");
 		ssd1306_SetCursor(0, 36);
 		ssd1306_printf(Font_6x8, "C:%u/%u", (unsigned int)lSensorCari[4], (unsigned int)lSensorCari[5]);
 		ssd1306_SetCursor(0, 46);
@@ -1108,7 +1113,11 @@ static void setup_start(void)
 		// 停止状態を維持
 		setTargetSpeed(0);
 
-		const uint8_t startSwitch = swValTact;
+		const RemoteRunStart remoteStart = remoteRunTakeStart();
+		// PCの手放し運転を受付中、または中止に使った押下が続く間は、手動・自動の開始へ進まない。
+		if (remoteRunHoldsStart() && remoteStart == REMOTE_RUN_START_NONE) break;
+		const uint8_t startSwitch = remoteStart == REMOTE_RUN_START_CALIBRATE ? SW_RIGHT :
+			remoteStart == REMOTE_RUN_START_DIRECT ? SW_PUSH : swValTact;
 		if (startSwitch != SW_PUSH && startSwitch != SW_RIGHT) break;
 		setADC2Standby(false);
 		if (!setSetupIMUActive(true))
@@ -1256,10 +1265,13 @@ static void setup_start(void)
 				if (isLineSensorCalibrationValid() && calibrationLinePosition(&position) &&
 					fabsf(position) <= (1.0F - AUTO_CALIBRATION_POSITION_TOLERANCE))
 				{
-					autoStart = 1;
+					// 手放し運転は1走ずつPCが計画するため、機体の自動5走へは入らない。
+					if (remoteRunActive()) setupFlags.start = 1;
+					else autoStart = 1;
 				}
 				else
 				{
+					remoteRunCancel(REMOTE_RUN_REASON_CALIBRATION);
 					ssd1306_FillRectangle(0, 15, 127, 63, Black);
 					ssd1306_SetCursor(15, 25);
 					ssd1306_printf(Font_11x18, "%s",
@@ -1326,6 +1338,17 @@ static bool calibrationLinePosition(float *position)
 	if (width == 0 || width > AUTO_CALIBRATION_LINE_MAX_WIDTH) return false;
 	*position = (float)moment / (2.0F * (float)sum);
 	return true;
+}
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 setupLinePosition
+// 処理概要     発進前に機体が細い白線の上にあるか確認する。ラインセンサー点灯中に呼ぶ
+// 引数         position: 中央からの位置偏差の出力[センサー間隔]
+// 戻り値       細い白線として有効ならtrue
+/////////////////////////////////////////////////////////////////////
+bool setupLinePosition(float *position)
+{
+	return calibrationLinePosition(position);
 }
 
 /////////////////////////////////////////////////////////////////////
@@ -1477,6 +1500,7 @@ void setup(void)
 {
 	static uint8_t beforeBATLV;
 
+	remoteRunPoll(); // PCの手放し運転の指示を画面処理より先に反映する
 	SchmittBatery(); // バッテリレベルを取得
 	if (batteryLevel != beforeBATLV)
 	{

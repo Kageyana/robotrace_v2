@@ -38,6 +38,9 @@ static int16_t speedTargetBefore = 0;	// 速度PID用の前回目標値
 static int16_t speedTargetBeforeL = 0, speedTargetBeforeR = 0;
 static int16_t speedEncoderBeforeL = 0, speedEncoderBeforeR = 0;
 static int16_t feedForwardPwmL = 0, feedForwardPwmR = 0;
+static int32_t speedOutputL = 0, speedOutputR = 0;	// 左右輪速度PIDの±1000制限前の出力
+static int16_t brakeStartSpeed = 0;	// ゴール停止を始めたときの平均エンコーダ速度[pulse/ms]
+static uint8_t brakeStartTicks = 0;	// ブレーキの立ち上げに使える残り時間[ms]
 static int16_t speedEncoderBefore = 0;	// 速度PID用の前回偏差
 
 int32_t log_targetAngularVelocity; // ログ用目標角速度
@@ -516,6 +519,14 @@ void motorControlTraceOmegaFB(void)
 		else if (target < -LINE_TRACE_OMEGA_TARGET_CAP_ABS_DEG_S)
 			target = -LINE_TRACE_OMEGA_TARGET_CAP_ABS_DEG_S;
 	}
+	if (patternTrace == PATTERN_GOAL_STOP)
+	{
+		// ゴール時の白線とのずれを急に戻そうとすると、ブレーキ中の機体が振れるため旋回をゆるやかにする。
+		if (target > GOAL_STOP_OMEGA_MAX_DEG_S)
+			target = GOAL_STOP_OMEGA_MAX_DEG_S;
+		else if (target < -GOAL_STOP_OMEGA_MAX_DEG_S)
+			target = -GOAL_STOP_OMEGA_MAX_DEG_S;
+	}
 	log_targetAngularVelocity = target; // ログ用に目標角速度を保存
 	Dev = target - (int32_t)imuVal.gyro.z;
 
@@ -609,9 +620,9 @@ void motorControlSpeed(void)
 // 引数         pid: 対象PID, targetEnc/currentEnc: 目標/現在速度[pulse/ms]
 //              previousTarget: 前回目標, previousError: 前回偏差[pulse/ms]
 //              feedForward: 保持するFF指令, crr: 転がり抵抗係数
-// 戻り値       なし
+// 戻り値       ±1000へ制限する前の出力[指令値]
 ///////////////////////////////////////////////////////////////////////////
-static void updateWheelSpeedPID(pidParam *pid, int16_t targetEnc, int16_t currentEnc,
+static int32_t updateWheelSpeedPID(pidParam *pid, int16_t targetEnc, int16_t currentEnc,
     int16_t *previousTarget, int16_t *previousError, int16_t *feedForward, float crr)
 {
     int32_t dev = (int32_t)targetEnc - (int32_t)currentEnc;
@@ -633,12 +644,14 @@ static void updateWheelSpeedPID(pidParam *pid, int16_t targetEnc, int16_t curren
     int32_t iP = (int32_t)(pid->kp * devReference);
     int32_t iI = (int32_t)(pid->ki * pid->Int);
     int32_t iD = (int32_t)(pid->kd * difReference);
-    int32_t output = iP + iI + iD + *feedForward;
+    const int32_t rawOutput = iP + iI + iD + *feedForward;
+    int32_t output = rawOutput;
     if (output > 1000) output = 1000;
     if (output < -1000) output = -1000;
     pid->pwm = output;
     *previousError = (int16_t)dev;
     *previousTarget = targetEnc;
+    return rawOutput;
 }
 ///////////////////////////////////////////////////////////////////////////
 // モジュール名 motorControlSpeedLR
@@ -649,10 +662,90 @@ static void updateWheelSpeedPID(pidParam *pid, int16_t targetEnc, int16_t curren
 void motorControlSpeedLR(int16_t targetEncL, int16_t targetEncR)
 {
     float crr = (float)speedFeedForwardGain * SPEED_FEEDFORWARD_CRR_SCALE;
-    updateWheelSpeedPID(&veloCtrlL, targetEncL, encCurrentL,
+    speedOutputL = updateWheelSpeedPID(&veloCtrlL, targetEncL, encCurrentL,
         &speedTargetBeforeL, &speedEncoderBeforeL, &feedForwardPwmL, crr);
-    updateWheelSpeedPID(&veloCtrlR, targetEncR, encCurrentR,
+    speedOutputR = updateWheelSpeedPID(&veloCtrlR, targetEncR, encCurrentR,
         &speedTargetBeforeR, &speedEncoderBeforeR, &feedForwardPwmR, crr);
+}
+///////////////////////////////////////////////////////////////////////////
+// モジュール名 clampInt32
+// 処理概要     値を±limitの範囲に収める
+// 引数         value: 対象の値, limit: 絶対値の上限[0以上]
+// 戻り値       制限後の値
+///////////////////////////////////////////////////////////////////////////
+static int32_t clampInt32(int32_t value, int32_t limit)
+{
+    if (value > limit) return limit;
+    if (value < -limit) return -limit;
+    return value;
+}
+///////////////////////////////////////////////////////////////////////////
+// モジュール名 decelToMotorCommand
+// 処理概要     両輪で車体に与える減速度を、速度FFと同じモーターモデルで1輪の指令値へ直す
+// 引数         decel_mps2: 車体の減速度[m/s^2]
+// 戻り値       逆起電力に相当する指令からの差[指令値]
+///////////////////////////////////////////////////////////////////////////
+static int32_t decelToMotorCommand(float decel_mps2)
+{
+    const float torque_mNm = SPEED_FEEDFORWARD_MASS_KG * decel_mps2 * SPEED_FEEDFORWARD_WHEEL_DIAMETER_MM * 0.25f;
+    return motorVoltageToCommand(SPEED_FEEDFORWARD_S_RPM_PER_MNM / SPEED_FEEDFORWARD_KV_RPM_PER_V *
+        torque_mNm / (SPEED_FEEDFORWARD_EFFICIENCY * SPEED_FEEDFORWARD_GEAR_RATIO));
+}
+///////////////////////////////////////////////////////////////////////////
+// モジュール名 beginWheelBrake
+// 処理概要     ゴール停止のブレーキを立ち上げる準備をする
+// 引数         なし
+// 戻り値       なし
+///////////////////////////////////////////////////////////////////////////
+void beginWheelBrake(void)
+{
+    brakeStartSpeed = encCurrentN;
+    brakeStartTicks = GOAL_STOP_START_MAX_MS;
+}
+///////////////////////////////////////////////////////////////////////////
+// モジュール名 limitWheelBrakeForSteering
+// 処理概要     左右輪の力をタイヤが滑らない範囲に収め、操舵の左右差を残す。
+//              ブレーキは操舵の大きさによらず確保する。車輪も向きも止まっていれば出力0とする。
+// 引数         なし（直前のmotorControlSpeedLRの制限前出力と左右輪の速度を使う）
+// 戻り値       なし（veloCtrlL/R.pwmへ正規化指令-1000～1000を設定する）
+///////////////////////////////////////////////////////////////////////////
+void limitWheelBrakeForSteering(void)
+{
+    // 止まった機体がジャイロの微小な値でゆっくり回らないようにする。車輪や向きが動けば次の周期から制御へ戻る。
+    if (encCurrentL == 0 && encCurrentR == 0 && fabsf(imuVal.gyro.z) <= GOAL_STOP_STILL_DEG_S)
+    {
+        veloCtrlL.pwm = veloCtrlR.pwm = 0;
+        veloCtrlL.Int = veloCtrlR.Int = 0.0f;
+        return;
+    }
+    // 車輪の逆起電力に相当する指令。ここからの差が車輪にかかる力になる。
+    const int32_t coastL = calcSpeedFeedForward((float)encCurrentL / PULSE_MILLIMETER * 1000.0f, 1000, 0.0f);
+    const int32_t coastR = calcSpeedFeedForward((float)encCurrentR / PULSE_MILLIMETER * 1000.0f, 1000, 0.0f);
+    const int32_t forceL = speedOutputL - coastL;
+    const int32_t forceR = speedOutputR - coastR;
+    // 両輪共通の力（ブレーキ）は操舵の大きさによらず確保し、左右差（操舵）は曲げたい側の車輪をゆるめて作る。
+    // 止まり際までブレーキを保つため、共通の力は速度偏差に対して強めに効かせる。
+    const int32_t brakeDemand = (forceL + forceR) / 2 * GOAL_STOP_BRAKE_GAIN;
+    if (brakeStartTicks > 0U)
+    {
+        // 加速中の車輪は機体より速く回っている。車輪の速度が落ちるまでは全力で逆転し、早くブレーキを効かせる。
+        --brakeStartTicks;
+        if ((int32_t)encCurrentN * 100 > (int32_t)brakeStartSpeed * (100 - GOAL_STOP_START_DROP_PCT))
+        {
+            veloCtrlL.pwm = (int16_t)clampInt32(coastL + brakeDemand, 1000);
+            veloCtrlR.pwm = (int16_t)clampInt32(coastR + brakeDemand, 1000);
+            veloCtrlL.Int = veloCtrlR.Int = 0.0f;
+            return;
+        }
+        brakeStartTicks = 0U;
+    }
+    const int32_t brake = clampInt32(brakeDemand, decelToMotorCommand(GOAL_STOP_BRAKE_DECEL_MPS2));
+    const int32_t steer = clampInt32((forceL - forceR) / 2, decelToMotorCommand(GOAL_STOP_STEER_DECEL_MPS2));
+    const int32_t wheelMax = decelToMotorCommand(GOAL_STOP_GRIP_DECEL_MPS2);
+    veloCtrlL.pwm = (int16_t)clampInt32(coastL + clampInt32(brake + steer, wheelMax), 1000);
+    veloCtrlR.pwm = (int16_t)clampInt32(coastR + clampInt32(brake - steer, wheelMax), 1000);
+    if (veloCtrlL.pwm != speedOutputL || veloCtrlR.pwm != speedOutputR)
+        veloCtrlL.Int = veloCtrlR.Int = 0.0f; // 制限中は積分しない。
 }
 ///////////////////////////////////////////////////////////////////////////
 // モジュール名 motorControlYawRate

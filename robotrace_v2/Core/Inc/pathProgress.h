@@ -43,7 +43,7 @@
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
-#define PATH_PROGRESS_POLICY_VERSION 6U
+#define PATH_PROGRESS_POLICY_VERSION 7U
 
 typedef enum
 {
@@ -90,7 +90,7 @@ extern PathProgressLog pathProgressLog;
 // プロトタイプ宣言
 //====================================//
 void pathProgressReset(void);
-void pathProgressPredict1ms(float distanceMm, float gyroRadPerSec);
+void pathProgressPredict1ms(float distanceMm, float rightMm, float gyroRadPerSec);
 float pathProgressStep1ms(const PathProgressInput *input, const PathWhitePoint *white,
     const uint16_t *arcMm, const uint8_t *flags, uint16_t count, uint8_t blockedFlags);
 void pathProgressRecordApplied(float alongMm);

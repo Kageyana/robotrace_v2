@@ -37,6 +37,7 @@
 #define PATH_FUSION_POSITION_STEP_MAX_MM 0.2f // 全観測を合わせた1msあたり位置補正上限[mm]。
 #define PATH_FUSION_HEADING_STEP_MAX_RAD 0.0003490658504f // 白線による方位補正上限[rad/1ms]（0.02deg）。
 #define PATH_FUSION_DISTANCE_NOISE_SCALE 0.000225f // 移動量の二乗へ掛ける伝播分散係数[無次元]。
+#define PATH_FUSION_SLIP_NOISE_PER_MS 3.0f // 1msの横滑り量[mm]の二乗へ掛ける、横方向の伝播分散係数[1/ms]。滑り量の予測誤差は続くため、滑走中は白線を強く信用する。
 #define PATH_FUSION_POSITION_NOISE_MM2PS 1.0f // 位置の時間あたり伝播分散[mm^2/s]。
 #define PATH_FUSION_HEADING_NOISE_RAD2PS 0.000076154355f // 方位の伝播分散[rad^2/s]（0.25 deg^2/s）。
 #define PATH_FUSION_BIAS_NOISE_RAD2PS3 0.00000012184697f // ジャイロずれの伝播分散[rad^2/s^3]。
@@ -45,7 +46,7 @@
 // グローバル変数の宣言、定義
 //====================================//
 #define PATH_WHITE_MAP_VERSION 4U // 前後の通常観測の中点に最も近い弱信号の実測点を選ぶ版。
-#define PATH_FUSION_ESTIMATOR_VERSION 3U // 位置・方位・gyroずれを同じ有効gainで更新する推定器版。
+#define PATH_FUSION_ESTIMATOR_VERSION 4U // 位置・方位・gyroずれを同じ有効gainで更新する推定器版。
 
 typedef struct
 {
@@ -78,7 +79,7 @@ bool pathFusionWhiteLoopPoint(const PathWhitePoint *white, const RoutePoint *sou
 float pathFusionSlipWeight(float longitudinalFast, float longitudinalSlow,
     float lateral, float yawDegPerSec, uint8_t flags, bool valid);
 void pathFusionFilterReset(PathFusionFilter *filter);
-void pathFusionFilterPredict(PathFusionFilter *filter, float distanceMm, float headingRad);
+void pathFusionFilterPredict(PathFusionFilter *filter, float distanceMm, float sideMm, float headingRad);
 bool pathFusionFilterCorrect(PathFusionFilter *filter, float normalX, float normalY,
     float headingDerivativeMm, float residualMm, float quality, uint16_t alphaX1000,
     uint16_t thetaGainX1e9, float *correctionXmm, float *correctionYmm, float *correctionHeadingRad);
