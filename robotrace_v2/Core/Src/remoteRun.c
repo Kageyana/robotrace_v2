@@ -165,19 +165,26 @@ static int32_t applyGains(const int32_t *gains)
 /////////////////////////////////////////////////////////////////////
 // モジュール名 buildPlan
 // 処理概要     SDの一次ログを解析し、現在の速度設定で走行計画を作る
-// 引数         mode: 走行モード番号、logNumber: 一次ログ番号
+// 引数         mode: 走行モード番号、source: 元ログ番号。下位16bitが一次、上位16bitがSLIPで反映するDISTANCE
 // 戻り値       正: 計画の点数（一次走行は1）、0以下: 解析エラー
 /////////////////////////////////////////////////////////////////////
-static int32_t buildPlan(uint32_t mode, uint32_t logNumber)
+static int32_t buildPlan(uint32_t mode, uint32_t source)
 {
+	const uint32_t logNumber = source & UINT16_MAX;
+	const uint32_t slipLogNumber = source >> 16; // 0はSLIPを使わない計画
 	optimalTrace = BOOST_NONE;
 	if (mode == BOOST_NONE) return 1;
-	if (logNumber == 0U || logNumber > INT16_MAX) return -100;
+	if (logNumber == 0U || logNumber > INT16_MAX || slipLogNumber > INT16_MAX ||
+		(slipLogNumber != 0U && mode != BOOST_DISTANCE)) return -100;
 	int32_t result = -101;
 	analysisDisplayBegin("BLE AUTO", (int16_t)logNumber);
 	switch (mode)
 	{
-	case BOOST_DISTANCE: result = readLogDistance((int)logNumber); break;
+	case BOOST_DISTANCE:
+		// SLIPは自動5走と同じく、一次の距離計画へ直前のDISTANCEの滑りを反映する。
+		result = slipLogNumber == 0U ? readLogDistance((int)logNumber) :
+			readLogDistanceSlip((int16_t)logNumber, (int16_t)slipLogNumber, NULL);
+		break;
 	case BOOST_PATH_REPLAY: result = routeBuildFromLog((int)logNumber, 0U); break;
 	case BOOST_SHORTCUT: result = routeBuildFromLog((int)logNumber, shortcutSettings.maxLevel); break;
 	case BOOST_PATH_CURVE: result = routeBuildCurvatureFromLog((int)logNumber); break;

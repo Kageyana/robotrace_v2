@@ -26,7 +26,7 @@ typedef enum
 {
 	REMOTE_RUN_OP_OPEN = 1, // 1走分の受付を開始する
 	REMOTE_RUN_OP_SPEEDS,   // speedsの48項目をこの走行だけに使う
-	REMOTE_RUN_OP_PLAN,     // arg0: 走行モード番号(BOOST_*)、arg1: 一次ログ番号
+	REMOTE_RUN_OP_PLAN,     // arg0: 走行モード番号(BOOST_*)、arg1: 下位16bitが一次ログ番号、上位16bitがSLIPの元にするDISTANCEログ番号（SLIP以外は0）
 	REMOTE_RUN_OP_START,    // arg0: 1なら旋回校正から、0なら保存済み校正値で開始する
 	REMOTE_RUN_OP_CLOSE,    // 開始せずに終える
 	REMOTE_RUN_OP_GAINS     // gainsの22項目をこの走行だけに使う
