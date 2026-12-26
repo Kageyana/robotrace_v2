@@ -33,9 +33,9 @@ description: ロボトレースのPID、速度フィードフォワード、ス�
 
 ## BLE経由の調整走行
 
-ユーザーが調整走行を求めた場合は、[BLE手放し運転](../../../doc/ble-auto-run.md)の`robotrace-auto.py --decide`を使い、数値は自分で決める。機体が自動で発進するため、起動前にユーザーの了承と、周囲が空いていることを確認する。
+ユーザーが調整走行を求めた場合は、[BLE手放し運転](../../../doc/ble-auto-run.md)の`robotrace-auto.py --decide`を使い、数値は自分で決める。機体が自動で発進するため、起動前にユーザーの了承と、周囲が空いていることを確認する。画角の確認から電源OFFの通知、動画の解析までの通しの手順は、[robotrace-ble-run](../../../../video/x5/.agents/skills/robotrace-ble-run/SKILL.md)に従う。
 
-1. `robotrace-auto.py --decide --video --runs 4`をバックグラウンドで起動し（2026-12-24のユーザー指示により録画も行う）、「判断待ち」が出たら`robotrace-tune.py report`で曲率区分ごとの指標を見る。
+1. `robotrace-auto.py --decide --video-later --runs 4`をバックグラウンドで起動し（録画も行い、動画は全走行の後に`video/x5/record.py fetch`で転送する。2026-12-24と26のユーザー指示）、「判断待ち」が出たら`robotrace-tune.py report`で曲率区分ごとの指標を見る。
 2. 次の値を120秒以内に`robotrace-tune.py set 名前=値 --note 理由`で決める。上の「原則1パラメータ、最大2個」に従う。走らせる必要がなければ`stop`で終える。
 3. 走行を悪化させた変更は、次の走行で元の値へ戻す。`--allow-large`は、理由を説明できる場合だけ使う。
 4. 緊急停止後は機体が次の電源投入まで受け付けない。値を下げて決め直してから、ユーザーに電源の入れ直しを頼む。
