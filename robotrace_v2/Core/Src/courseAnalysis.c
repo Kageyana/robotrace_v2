@@ -29,7 +29,6 @@ uint16_t optimalIndex;
 int16_t numPPADarry; // path palanning analysis distance (PPAD)
 int16_t numPPAMarry; // path palanning analysis marker (PPAM1)
 int16_t indexSC;
-int16_t pathedMarker = 0;
 float boostSpeed;
 int32_t DistanceOptimal = 0; // 2次走行用の目標走行距離[pulse]
 int16_t analyzedNumber = 0;	 // 前回解析したログ番号
@@ -44,7 +43,8 @@ uint8_t straightMarkerPendingLog;
 
 static uint8_t missedCorrections = 0;	// 連続補正失敗回数
 static bool failSafeActive = false;	// フェイルセーフ動作中フラグ
-static int16_t lastCorrectedMarker = 0;	// 直前に補正したマーカーインデックス
+static int32_t correctedDistance_p = 0;	// 前回マーカーで補正した直後の距離[pulse]。未補正なら0
+static int32_t pulledDistance_p = 0;	// 前回の補正で距離から引いた量[pulse]。足した場合は0
 
 //====================================//
 // プロトタイプ宣言
@@ -420,8 +420,7 @@ static int16_t readLogDistanceProgress(int logNumber,
 		float *planCurvature = runMemory.distance.slip.rocAbsSum;
 		int16_t ROCbuff[(CALCDISTANCE / LOG_DISTANCE_MM) + 2U];
 		int16_t sortROC[(CALCDISTANCE / LOG_DISTANCE_MM) + 2U];
-		int32_t straightMeter = 0;
-		bool straightState = false;
+		int32_t previousMarker = 0;
 
 		// 解析前にデータ配列を初期化する
 		// PPAD配列をゼロクリアする
@@ -457,24 +456,19 @@ static int16_t readLogDistanceProgress(int logNumber,
 				previousHeadingDeg = row.imuAngleZ;
 				binStartHeadingDeg = row.imuAngleZ;
 			}
-			// マーカー状態を解析する
-			// marker==3は交差ラインのマーカー
-			// marker==2は左マーカー。直線走行中だけカーブマーカーとして扱う
-			if (marker == 3 || (marker == 2 && straightState))
+			// 左マーカーとクロスラインを、直線の後かどうかによらずすべて登録する。
+			// 二次走行で通過したマーカーが一覧にないと、隣のマーカーに合わせて補正してしまう。
+			// DISTANCEのログは補正で距離が戻ることがある。二分探索のため、距離が増えるものだけを並べる。
+			if ((marker == LEFTMARKER || marker == CROSSLINE) && marker != previousMarker && numM < OPT_BUFF_SIZE &&
+				(numM == 0 || distance > markerPos[numM - 1].distance))
 			{
-				// カーブマーカー通過時に位置を記録する
+				// 検出した最初の行の位置を記録する
 				markerPos[numM].distance = distance;
-				markerPos[numM].indexPPAD = numD;
-
-				if (marker == 2 && straightState)
-				{
-				// 直線後の左マーカーを検出したら直線状態と距離をリセットする
-					straightState = false;
-					straightMeter = 0;
-				}
-
+				markerPos[numM].indexPPAD = (int16_t)numD;
+				markerPos[numM].type = (int16_t)marker;
 				numM++; // マーカー解析インデックスを更新する
 			}
+			previousMarker = marker;
 
 			// 行間隔の変動を考慮し、実距離50 mmごとに解析する。
 			if (distance - analysisBaseDistance >= encMM(CALCDISTANCE))
@@ -532,27 +526,6 @@ static int16_t readLogDistanceProgress(int logNumber,
 					break; // 解析ループを終了する
 				}
 			}
-			// 曲率判定と直線距離を、直前ログ行からの距離差で更新する。
-			int32_t distanceStep_p = distance - previousDistance;
-			if (abs(roc) >= 700)
-			{
-				if (distanceStep_p > 0)
-				{
-					straightMeter += (int32_t)lroundf((float)distanceStep_p / PULSE_MILLIMETER);
-				}
-			}
-			else
-			{
-				straightMeter = 0;
-			}
-
-			// 直線距離が100 mm以上続いたら直線走行中と判定する。
-			// 次に検出する左マーカーをカーブ開始位置として扱う。
-			if (straightMeter >= 100)
-			{
-				straightState = true;
-			}
-
 			if (cntCurR < (int32_t)(sizeof(sortROC) / sizeof(sortROC[0])))
 			{
 				ROCbuff[cntCurR] = (int16_t)roc;
@@ -566,10 +539,6 @@ static int16_t readLogDistanceProgress(int logNumber,
 		{
 			if (progress) progress("Base plan", lineNo);
 			// 要素数を末尾インデックスへ調整する
-			if (numM > 0)
-			{
-				numM--;        // マーカーがある場合だけ減算し、負値を防ぐ
-			}
 			int32_t numDCount = 0;
 			if (numD > 0)
 			{
@@ -1199,28 +1168,6 @@ void clearXYcie(void)
 	xyPreviousTotalPulseSum = 0;
 }
 /////////////////////////////////////////////////////////////////////
-// ローカル関数 clampMarkerIndex
-// 処理概要     マーカーインデックスを有効範囲へ制限する
-// 引数         idx: 制限前のインデックス
-// 戻り値       制限後のインデックス
-/////////////////////////////////////////////////////////////////////
-static int16_t clampMarkerIndex(int16_t idx)
-{
-	if (numPPAMarry <= 0)
-	{
-		return 0;
-	}
-	if (idx < 0)
-	{
-		return 0;
-	}
-	if (idx >= numPPAMarry)
-	{
-		return numPPAMarry - 1;
-	}
-	return idx;
-}
-/////////////////////////////////////////////////////////////////////
 // ローカル関数 isStraightBeforeMarker
 // 処理概要     直前の直線走行距離が評価窓の所定割合以上か判定する
 // 引数         window_mm: 評価窓[mm], ratio_threshold: 直線率閾値
@@ -1235,74 +1182,72 @@ static bool isStraightBeforeMarker(int16_t window_mm, float ratio_threshold)
 	return lhs >= rhs;	// 直線率が閾値以上か判定する
 }
 /////////////////////////////////////////////////////////////////////
-// ローカル関数 calcDynamicThresholdPulse
-// 処理概要     速度と角速度から距離補正の許容誤差を計算する
+// ローカル関数 calcLongLimitPulse
+// 処理概要     車輪の距離が一次走行より長く出ているときに、補正してよいずれの上限を計算する
 // 引数         なし
-// 戻り値       許容距離誤差[pulse]
+// 戻り値       前回の補正からの走行距離に応じた上限[pulse]
 /////////////////////////////////////////////////////////////////////
-static int32_t calcDynamicThresholdPulse(void)
+static int32_t calcLongLimitPulse(void)
 {
-	float speed_mm = encPulse(targetSpeed) * 1000;	// 目標速度[pulse/ms]をmm/sへ変換する
-	float mm = 100.0f + (CORR_DYN_COEFF_SPEED * speed_mm) + (CORR_DYN_COEFF_ANG * fabsf(imuVal.gyro.z));	// 基本値100mmに速度と角速度に応じた補正量を加算する
-	if (mm < (float)CORR_THRESH_MIN_MM)
+	int32_t travelled_p = encTotalOptimal - correctedDistance_p;	// 前回の補正からの走行距離[pulse]
+	if (travelled_p < 0)
 	{
-		mm = (float)CORR_THRESH_MIN_MM;	// 許容誤差の下限へ制限する
+		travelled_p = 0;
 	}
-	if (mm > (float)CORR_THRESH_MAX_MM)
-	{
-		mm = (float)CORR_THRESH_MAX_MM;	// 許容誤差の上限へ制限する
-	}
-	int16_t mmInt = (int16_t)(mm + 0.5f);	// 四捨五入して整数の距離[mm]にする
-	return encMM(mmInt);	// 距離[mm]をパルス数へ換算して返す
+	int32_t limit_p = encMM(CORR_LIMIT_BASE_MM) + travelled_p / 100 * CORR_LIMIT_LONG_PCT;
+	int32_t max_p = encMM(CORR_LIMIT_LONG_MAX_MM);
+	return (limit_p < max_p) ? limit_p : max_p;
 }
 /////////////////////////////////////////////////////////////////////
 // ローカル関数 findNearestMarkerIndex
-// 処理概要     近傍マーカーから現在距離に最も近いインデックスを探す
-// 引数         encNow: 現在距離[pulse], isCross: クロスライン検出時はtrue
-// 戻り値       最寄りマーカーのインデックス、マーカー情報がなければ0
+// 処理概要     補正してよい範囲で、現在距離に最も近い同じ種類のマーカーを一覧から探す
+// 引数         distance_p: 現在距離[pulse], type: LEFTMARKERまたはCROSSLINE
+// 戻り値       マーカーのインデックス、範囲内になければ-1
 /////////////////////////////////////////////////////////////////////
-static int16_t findNearestMarkerIndex(int32_t encNow, bool isCross)
+static int16_t findNearestMarkerIndex(int32_t distance_p, uint8_t type)
 {
-	if (numPPAMarry <= 0)
+	int16_t low = 0;
+	int16_t high = numPPAMarry;
+	// 一覧は距離の順に並ぶ。現在距離以上になる最初の位置を二分探索で求める
+	while (low < high)
 	{
-		return 0;	// マーカー情報がなければ0を返す
-	}
-	int16_t hint = clampMarkerIndex(pathedMarker);	// 推定走行位置を探索のヒントにする
-	int16_t center = clampMarkerIndex(lastCorrectedMarker);	// 直前に補正したマーカーを探索の中心にする
-	int16_t searchBack = isCross ? MARKER_SEARCH_CROSS_BACK : MARKER_SEARCH_BACK;
-	int16_t searchForward = isCross ? MARKER_SEARCH_CROSS_FORWARD : MARKER_SEARCH_FORWARD;
-	int16_t lower = center - searchBack;	// 後方探索の開始位置
-	int16_t upper = center + searchForward;	// 前方探索の終了位置
-	if (hint < lower)
-	{
-		lower = hint;	// ヒントが手前なら後方探索範囲を広げる
-	}
-	if (hint > upper)
-	{
-		upper = hint;	// ヒントが先なら前方探索範囲を広げる
-	}
-	lower = clampMarkerIndex(lower);
-	upper = clampMarkerIndex(upper);
-	if (upper < lower)
-	{
-		int16_t tmp = upper;
-		upper = lower;
-		lower = tmp;	// 探索範囲の上下限が逆なら入れ替える
-	}
-	int16_t bestIdx = lower;	// 暫定候補を探索範囲の下限に設定する
-	int32_t bestDiff = encNow - markerPos[lower].distance;
-	bestDiff = (bestDiff < 0) ? -bestDiff : bestDiff;
-	for (int16_t idx = lower + 1; idx <= upper; idx++)
-	{
-		int32_t diff = encNow - markerPos[idx].distance;
-		diff = (diff < 0) ? -diff : diff;
-		if (diff < bestDiff)
+		int16_t middle = (int16_t)(low + (high - low) / 2);
+		if (markerPos[middle].distance < distance_p)
 		{
-			bestDiff = diff;
-			bestIdx = idx;	// 現在距離により近いマーカーを採用する
+			low = (int16_t)(middle + 1);
+		}
+		else
+		{
+			high = middle;
 		}
 	}
-	return bestIdx;
+	int16_t nearestIdx = -1;
+	int32_t shortLimit_p = encMM(CORR_LIMIT_BASE_MM) + pulledDistance_p;	// 前回が誤った補正なら、引いた量を戻せるようにする
+	int32_t longLimit_p = calcLongLimitPulse();
+	// 前方のマーカー（車輪の距離が短く出ている場合）
+	for (int16_t idx = low; idx < numPPAMarry && markerPos[idx].distance - distance_p <= shortLimit_p; idx++)
+	{
+		if (markerPos[idx].type == type)
+		{
+			int32_t ahead_p = markerPos[idx].distance - distance_p;
+			nearestIdx = idx;
+			if (ahead_p < longLimit_p)
+			{
+				longLimit_p = ahead_p;	// 後方は、これより近いものだけを探す
+			}
+			break;
+		}
+	}
+	// 後方のマーカー（車輪の距離が長く出ている場合）
+	for (int16_t idx = (int16_t)(low - 1); idx >= 0 && distance_p - markerPos[idx].distance <= longLimit_p; idx--)
+	{
+		if (markerPos[idx].type == type)
+		{
+			nearestIdx = idx;
+			break;
+		}
+	}
+	return nearestIdx;
 }
 /////////////////////////////////////////////////////////////////////
 // ローカル関数 activateFailSafe
@@ -1333,8 +1278,9 @@ void processMarkerEvent(void) {
 	if (courseMarker > 0 && beforeCourseMarker == 0) {
 		cntMarker++; // マーカー検出回数を加算する
 		if (optimalTrace == BOOST_DISTANCE) {
-			if (numPPAMarry > 0) {
-				bool isCross = (courseMarker == CROSSLINE);	// クロスラインなら距離誤差の閾値判定を省く
+			// 右マーカー（スタート・ゴール）は一覧にないので、補正の対象にしない
+			if (numPPAMarry > 0 && (courseMarker == LEFTMARKER || courseMarker == CROSSLINE)) {
+				bool isCross = (courseMarker == CROSSLINE);
 				bool straightLike = isStraightBeforeMarker(STRAIGHT_WINDOW_MM, STRAIGHT_RATIO_THRESHOLD);	// 直前区間の直線率を判定する
 				bool straightPending = straightMarkerPending;	// first marker after straight detection
 				bool usedStraightPending = straightPending;
@@ -1342,13 +1288,10 @@ void processMarkerEvent(void) {
 					if (straightPending) {
 						straightMarkerPending = false;
 					}
-					int16_t nearestIdx = findNearestMarkerIndex(encTotalOptimal, isCross);	// 近傍から現在距離に最も近いマーカーを取得する
-					int32_t rawDiff = encTotalOptimal - markerPos[nearestIdx].distance;	// 現在距離とマーカー位置の差[pulse]
-					int32_t absDiff = (rawDiff < 0) ? -rawDiff : rawDiff;
-					int32_t allowDiff = calcDynamicThresholdPulse();	// 速度と角速度から計算した許容誤差[pulse]
-					bool canCorrect = isCross || (absDiff <= allowDiff);	// クロスラインは補正を許可し、それ以外は距離誤差を判定する
-					pathedMarker = clampMarkerIndex(nearestIdx);	// 次の探索で使うヒント位置を更新する
-					if (canCorrect) {
+					// 上限以内にある同じ種類のマーカーだけを相手にする
+					int16_t nearestIdx = findNearestMarkerIndex(encTotalOptimal, courseMarker);
+					if (nearestIdx >= 0) {
+						int32_t rawDiff = encTotalOptimal - markerPos[nearestIdx].distance;	// 現在距離とマーカー位置の差[pulse]
 						if (usedStraightPending) {
 							straightMarkerPendingLog = 1;
 						}
@@ -1397,9 +1340,9 @@ void processMarkerEvent(void) {
 						boostSpeed = PPAD[optimalIndex].boostSpeed;	// 補正後の区間の目標速度を取得する
 						setTargetSpeed(boostSpeed);	// 速度指令へ直ちに反映する
 						resetSpeedPID();	// 速度PIDの内部状態をリセットする
-						int16_t newPathed = nearestIdx - 2;	// 次回の探索ヒントを少し手前に戻す
-						pathedMarker = clampMarkerIndex(newPathed);
-						lastCorrectedMarker = nearestIdx;	// 直前の補正マーカー位置を記録する
+						// 次の上限の起点にする。スタートマーカーで距離が0に戻るため、その前の補正は起点にしない
+						correctedDistance_p = (SGmarker > 0) ? encTotalOptimal : 0;
+						pulledDistance_p = (SGmarker > 0 && diff > 0) ? diff : 0;
 						missedCorrections = 0;	// 連続補正失敗回数をリセットする
 						failSafeActive = false;	// フェイルセーフを解除する
 					} else {
@@ -1434,8 +1377,8 @@ void clearMarkerProcessState(void) {
 	straightState = false;
 	straightMarkerPending = false;
 	straightMarkerPendingLog = 0;
-	pathedMarker = 0;
-	lastCorrectedMarker = 0;
+	correctedDistance_p = 0;
+	pulledDistance_p = 0;
 	missedCorrections = 0;
 	failSafeActive = false;
 }
