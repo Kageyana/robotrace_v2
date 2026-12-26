@@ -77,20 +77,16 @@ _Static_assert(PLAN_ROC_FILTER_POINTS >= 3U && PLAN_ROC_FILTER_POINTS % 2U == 1U
 // 距離補正関連の定数
 #define STRAIGHT_WINDOW_MM			150		// 直線判定に用いる距離窓[mm]
 #define STRAIGHT_RATIO_THRESHOLD	0.80f	// 直線率の閾値
-#define CORR_THRESH_MIN_MM			120		// 補正許容誤差の下限[mm]
-#define CORR_THRESH_MAX_MM			200		// 補正許容誤差の上限[mm]
+// マーカーで補正してよいずれの上限。二次走行の車輪距離は一次より長く出るので、長い側だけ走行距離に応じて広げる
+#define CORR_LIMIT_BASE_MM			60		// 長い側・短い側とも、補正直後の上限[mm]。短い側は前回の補正で引いた量を足す
+#define CORR_LIMIT_LONG_PCT			10		// 長い側で、前回の補正からの走行距離に対する増分[%]
+#define CORR_LIMIT_LONG_MAX_MM		400		// 長い側の上限の最大値[mm]。値↑で探索する範囲も広がる
 #define CORR_STEP_MAX_MM			200		// 1回あたりの最大補正量[mm]
 #define FAILSAFE_MISS_MAX			2		// 補正失敗回数の閾値
 #define FAILSAFE_SPEED_SCALE		0.85f	// フェイルセーフ時の速度倍率
-#define MARKER_SEARCH_BACK			6		// マーカー探索時の後方探索幅
-#define MARKER_SEARCH_FORWARD		6		// マーカー探索時の前方探索幅
-#define MARKER_SEARCH_CROSS_BACK	14		// クロス時の後方探索幅
-#define MARKER_SEARCH_CROSS_FORWARD	14		// クロス時の前方探索幅
 #define MARKER_INDEX_DEV_NORMAL		24		// 通常補正時に許容するoptimalIndex近傍幅
 #define MARKER_INDEX_DEV_CROSS		32		// クロス補正時に許容するoptimalIndex近傍幅
 #define MARKER_INDEX_JUMP_CROSS_MAX	16		// クロス補正時の1回あたり最大indexジャンプ
-#define CORR_DYN_COEFF_SPEED		0.02f	// 速度依存補正係数
-#define CORR_DYN_COEFF_ANG			0.5f	// 角速度依存補正係数
 
 // #define WRITE_BOOSTSPEED_LOG 	 // 速度計画ログを書き出すかどうかのフラグ
 
@@ -112,7 +108,6 @@ extern uint16_t optimalIndex;
 extern int16_t numPPADarry;
 extern int16_t numPPAMarry;
 extern int16_t indexSC;
-extern int16_t pathedMarker;
 extern float boostSpeed;
 extern int32_t DistanceOptimal;
 extern int16_t analyzedNumber;

@@ -20,8 +20,9 @@ typedef struct
 
 typedef struct
 {
-	int32_t distance;
-	int32_t indexPPAD;
+	int32_t distance;	// 一次走行の距離[pulse]。小さい順に並ぶ
+	int16_t indexPPAD;	// 対応する速度計画の番号
+	int16_t type;		// LEFTMARKERまたはCROSSLINE
 } EventPos;
 
 typedef struct
