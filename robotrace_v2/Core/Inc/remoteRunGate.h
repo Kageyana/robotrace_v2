@@ -14,7 +14,7 @@
 #define REMOTE_RUN_LINK_IDLE_MS 3000U // 停止中にPCの生存信号が途切れたとみなす時間[ms]。
 #define REMOTE_RUN_LINK_MOTION_MS 1000U // 校正旋回・カウントダウン・走行中に途切れたとみなす時間[ms]。超えると停止する。
 #define REMOTE_RUN_SWITCH_MS 30U // 機体スイッチの操作とみなす連続入力時間[ms]。
-#define REMOTE_RUN_MAX_RUNS 5U // 1回の電源投入で開始できる最大走行数[回]。
+#define REMOTE_RUN_MAX_RUNS 10U // 1回の電源投入で開始できる最大走行数[回]。
 
 typedef enum
 {
