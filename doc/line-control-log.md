@@ -22,7 +22,7 @@ DISTANCE/SLIPの現行切替は`lineGainPolicyVersion=2`（計画ROCのみ）。
 |`lineGainStablePulse`|S32、pulse|使用した判定時点の`encChangeGain`。換算は58019 pulse/m|
 |`lineGainRocNow_mm`|F32、mm|判定時点の実測`rocrun`。版2では観測用で、切替判定には使用しない|
 |`lineGainPlanEnterRoc_mm` / `lineGainPlanExitRoc_mm`|各S16、mm|進入4点先・復帰2点先の計画ROC。終端は最終要素へ制限。距離計画判定なしは0|
-|`linePTerm_x32` / `lineDTerm_x32`|各S32、(pulse/ms)×32|実計算の`Kp×Dev` / `Kd×(Dev−前周期Dev)`。右5 bitシフトと±1000制限の前。I項は含めない|
+|`linePTerm_x32` / `lineDTerm_x32`|各S32、(pulse/ms)×32|実計算の`Kp×Dev` / `Kd×(Dev−前周期Dev)`。2026-12-28以降のファームの一次走行だけ、D項は`Kd×(前周期の実角速度−実角速度)`。右5 bitシフトと±1000制限の前。I項は含めない|
 |`wheelTargetL_p` / `wheelTargetR_p`|各S16、pulse/ms|左右輪速度PIDへ渡した上下限制限後の目標。前進が正|
 |`wheelTargetLimitFlags`|U8、ビット集合|bit0=左上限、bit1=左下限、bit2=右上限、bit3=右下限。制限前値が上限/下限を超えたときだけ1|
 

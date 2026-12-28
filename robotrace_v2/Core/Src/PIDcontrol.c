@@ -457,6 +457,8 @@ void motorControlTraceOmegaFB(void)
 {
 	int32_t iP, iI, iD, iRet, target, Dev, Dif, senL, senR, sensorDiff;
 	static int32_t traceBefore;
+	static int32_t gyroBefore;
+	const int32_t gyroNow = (int32_t)imuVal.gyro.z;
 	lineTraceLog = (LineTraceLog){0};
 
 	// サーボモータ用PWM値計算
@@ -464,6 +466,7 @@ void motorControlTraceOmegaFB(void)
 	{
 		lineTraceOmegaFBCtrl.pwm = 0;
 		traceBefore = 0;
+		gyroBefore = gyroNow;
 		return;
 	}
 	// changeGain()後の値ではなく、この計算に適用した判定とゲインを保持する。
@@ -528,7 +531,7 @@ void motorControlTraceOmegaFB(void)
 			target = -GOAL_STOP_OMEGA_MAX_DEG_S;
 	}
 	log_targetAngularVelocity = target; // ログ用に目標角速度を保存
-	Dev = target - (int32_t)imuVal.gyro.z;
+	Dev = target - gyroNow;
 
 	// I成分積算
 	if(lineTraceOmegaFBCtrl.pwm <= 900 && lineTraceOmegaFBCtrl.pwm >= -900)
@@ -540,7 +543,12 @@ void motorControlTraceOmegaFB(void)
 	else if (lineTraceOmegaFBCtrl.Int < -10000.0f)
 		lineTraceOmegaFBCtrl.Int = -10000.0f;
 
-	Dif = (Dev - traceBefore) * 1; // dゲイン1/1000倍
+	// 一次走行のD項は実角速度の変化だけから求める。急カーブでは目標角速度が白線の明るさの揺れで
+	// 細かく変わり、その変化を微分すると左右輪の指令が振動して音が出るため。
+	if (optimalTrace == BOOST_NONE)
+		Dif = gyroBefore - gyroNow; // dゲイン1/1000倍
+	else
+		Dif = Dev - traceBefore; // dゲイン1/1000倍
 
 	iP = lineTraceOmegaFBCtrl.kp * Dev;                    // 比例
 	iI = (int32_t)(lineTraceOmegaFBCtrl.ki * lineTraceOmegaFBCtrl.Int); // 積分
@@ -558,6 +566,7 @@ void motorControlTraceOmegaFB(void)
 
 	lineTraceOmegaFBCtrl.pwm = iRet;
 	traceBefore = Dev; // 次回はこの値が1ms前の値となる
+	gyroBefore = gyroNow;
 }
 ///////////////////////////////////////////////////////////////////////////
 // モジュール名 motorControlSpeed
