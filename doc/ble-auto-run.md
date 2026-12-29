@@ -72,7 +72,7 @@ SLIPは、直前に完走したDISTANCEの滑りを一次の距離計画へ反�
 ```powershell
 cd D:\robotrace\STLink-bluetooth
 python robotrace-tune.py report
-python robotrace-tune.py set pathLatAccel=9 yaw.kp=42 --note "旋回の横ずれが大きいため"
+python robotrace-tune.py set pathLatAccel=9 pathLatAccelR100=9 --note "旋回の横ずれが大きいため"
 python robotrace-tune.py stop
 ```
 
@@ -95,7 +95,7 @@ python robotrace-tune.py stop
 |---|---|
 | 一次走行の速度 | `search`（`stop`も指定できるが、2026-12-24のゴール停止の変更後は効かない） |
 | 直線速度（DISTANCE / PATH群 / 最高速度群） | `bstStraight`、`pathBstStraight`、`maxBstStraight` |
-| 旋回の横加速度（同上） | `distLatAccel`、`pathLatAccel`、`maxLatAccel`（1～30 m/s²）。旋回速度は横加速度の平方根に比例する |
+| 旋回の横加速度（同上） | R300以上は`distLatAccel`、`pathLatAccel`、`maxLatAccel`、R100は末尾に`R100`を付けた項目（`pathLatAccelR100`など）。どちらも1～30 m/s²で、間の半径は機体が補間する。旋回速度は横加速度の平方根に比例する。1値として使うときは両方に同じ値を指定する |
 | 加速度・減速度 | `distAcceleF/D`、`acceleF/D`、`maxAcceleF/D` |
 | 先行減速・速度群の選択 | `decelLeadMm`、`pathSpeedSet` |
 | 速度PID・角速度FBラインPID・速度FF | `BASE.`または`CURVE.`に続けて`speed.kp/ki/kd`、`line.kp/ki/kd`、`speedFF` |
@@ -127,7 +127,7 @@ PATH_CURVEの操舵を主に決めるのは`path.*`（横ずれと向きから�
 
 計画の指示は、`arg0`が方式、`arg1`の下位16bitが一次ログ番号、上位16bitがSLIPの元にするDISTANCEログ番号（SLIP以外は0）である。SLIPの方式番号はDISTANCEと同じ2を使う。PCは、機体が滑りを反映したログ番号も読み戻して確かめる。2026-12-26より前のファームウェアはSLIPの指示を`-100`で拒否する。
 
-版5で速度の指示にR100用の横加速度3項目（`distLatAccelR100`、`pathLatAccelR100`、`maxLatAccelR100`）を加えた。**PCプログラム（`STLink-bluetooth`）は版4・51項目のままで、版5とは運転できない。** 対応するまで、手放し運転には版4のファームウェアを使う。
+版5で速度の指示にR100用の横加速度3項目（`distLatAccelR100`、`pathLatAccelR100`、`maxLatAccelR100`）を加えた。PCプログラム（`STLink-bluetooth`）も版5・54項目に対応させた。版4のファームウェアとは運転できない。以前の記録にはこの3項目がないため、版5を書き込んだ後の最初の`set`は、`read`で機体の値を読み、`set --from-robot`で行う。
 
 版4で速度の指示に横加速度3項目を加えた。PCプログラムも版4・51項目に対応させた。版3のファームウェアとは運転できない（ELFの項目数の検査で止まる）。以前の記録には横加速度がないため、版4を書き込んだ後の最初の`set`は、`read`で機体の値を読み、`set --from-robot`で行う。使われなくなった半径別の速度（`pathBst200`など）は、`set`で指定すると拒否する。
 
@@ -152,3 +152,5 @@ SD保存後、機体は最大15秒、PCがログ受信へ切り替えるのを�
 2026-12-26にSLIPの指示を追加した。Releaseの警告は増えず、RAMは121,320 Bのまま。上記のELFの試験は、DISTANCEとSLIPのログ番号の受け渡しと、不正な組合せの拒否を加えた15件が成功した（計画の作成は模擬）。同日、実機で一次走行（14472）→DISTANCE（14473）→SLIP（14474）→DISTANCE（14475）→SLIP（14476）を無操作で完走し、2本のSLIPがそれぞれ直前のDISTANCEを元にしたことをログで確認した。生存信号の最大間隔は192～210 ms。
 
 2026-12-29に横加速度方式（版4・51項目）へ対応させた。ReleaseのELFで上記の試験15件が成功した（計画の作成は模擬）。同日、実機で一次走行とPATH 9走（14576～14585）を無操作で完走し、`pathLatAccel`を10、11、12 m/s²と変えた値が反映された。
+
+同日、R100用の横加速度を加えた版5・54項目へ対応させた。ReleaseのELFで上記の試験15件が成功した（計画の作成は模擬）。版5の実機運転は未確認。
