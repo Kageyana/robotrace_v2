@@ -973,6 +973,7 @@ static void logBuildMetadata(void)
 			setLogHeaderStrF(speedKeys[i].key, asignVelocity(table, speedKeys[i].radiusMm));
 		}
 		setLogHeaderStrF("latAccel", !pathLog ? tgtParam.distLatAccel : (maxSet ? tgtParam.maxLatAccel : tgtParam.pathLatAccel));
+		setLogHeaderStrF("latAccelR100", !pathLog ? tgtParam.distLatAccelR100 : (maxSet ? tgtParam.maxLatAccelR100 : tgtParam.pathLatAccelR100));
 		setLogHeaderStrF("tgtParam.acceleF", !pathLog ? tgtParam.distAcceleF : (maxSet ? tgtParam.maxAcceleF : tgtParam.acceleF));
 		setLogHeaderStrF("tgtParam.acceleD", !pathLog ? tgtParam.distAcceleD : (maxSet ? tgtParam.maxAcceleD : tgtParam.acceleD));
 	}
@@ -1066,8 +1067,6 @@ static void logBuildMetadata(void)
 	setLogHeaderStrFPrecision("slipLatOffsetX_m", IMU_OFFSET_X_M, 8U);
 	setLogHeaderStrFPrecision("slipLatOffsetY_m", IMU_OFFSET_Y_M, 8U);
 	setLogHeaderStrFPrecision("slipLatAlphaLpf", IMU_ALPHA_LPF_COEF, 6U);
-	setLogHeaderStrS("slipLatAlphaUnit", "rad/s2");
-	setLogHeaderStrS("slipLatTangentUnit", "m/s2");
 	setLogHeaderStrFPrecision("slipYawOn_dps", SLIP_V2_YAW_ON_DPS, 9U);
 	setLogHeaderStrFPrecision("slipYawOff_dps", SLIP_V2_YAW_OFF_DPS, 9U);
 	setLogHeaderStrFPrecision("slipYawWidth_m", SLIP_V2_YAW_WIDTH_M, 9U);

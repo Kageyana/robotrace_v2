@@ -22,7 +22,7 @@
 // 速度パラメータの既定値。有効なSD設定値を優先する。
 // 直線速度と横加速度はDISTANCE系・PATH群・PATH系最高速度群で同じ既定値を使う。
 // PARAM_BOOST_1500～100は旧速度表の保存位置を保つための既定値で、速度計画には使わない。
-#define PARAM_LATERAL_ACCEL 10.0F // 旋回の目標速度を決める横加速度の既定値[m/s^2]。値↑で旋回速度が上がる。
+#define PARAM_LATERAL_ACCEL 10.0F // 旋回の目標速度を決める横加速度（R300以上用・R100用）の既定値[m/s^2]。値↑で旋回速度が上がる。
 #define LATERAL_ACCEL_MIN 1.0F // 横加速度の設定下限[m/s^2]。0では旋回で停止するため許可しない。
 #define LATERAL_ACCEL_MAX 30.0F // 横加速度の設定上限[m/s^2]。
 #define PARAM_SEARCH 1.0F // 一次走行の速度の既定値[m/s]。

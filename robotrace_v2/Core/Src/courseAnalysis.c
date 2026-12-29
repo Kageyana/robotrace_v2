@@ -1075,7 +1075,8 @@ cleanup:
 /////////////////////////////////////////////////////////////////////
 // モジュール名 asignVelocity
 // 処理概要     曲率半径と横加速度の設定値から目標速度を求める
-//              旋回は sqrt(横加速度×曲率半径)、上限は直線速度。ROC_STRAIGHT_TH以上は直線とみなす
+//              旋回は sqrt(横加速度×曲率半径)、上限は直線速度。R300未満はR100用の横加速度との間で速度の2乗を補間する。
+//              ROC_STRAIGHT_TH以上は直線とみなす
 // 引数         table: 使用する速度群（DISTANCE系・PATH群・PATH系最高速度群）, ROC: 曲率半径[mm]
 // 戻り値       目標速度[m/s]
 /////////////////////////////////////////////////////////////////////
@@ -1083,22 +1084,34 @@ float asignVelocity(SpeedTableId table, int16_t ROC)
 {
 	float straightSpeed = tgtParam.bstStraight;
 	float lateralAccel = tgtParam.distLatAccel;
+	float lateralAccelR100 = tgtParam.distLatAccelR100;
 	if (table == SPEED_TABLE_PATH)
 	{
 		straightSpeed = tgtParam.pathBstStraight;
 		lateralAccel = tgtParam.pathLatAccel;
+		lateralAccelR100 = tgtParam.pathLatAccelR100;
 	}
 	else if (table == SPEED_TABLE_PATH_MAX)
 	{
 		straightSpeed = tgtParam.maxBstStraight;
 		lateralAccel = tgtParam.maxLatAccel;
+		lateralAccelR100 = tgtParam.maxLatAccelR100;
 	}
 
 	int32_t radiusMm = abs((int32_t)ROC);
 	if ((float)radiusMm >= ROC_STRAIGHT_TH) return straightSpeed;
 	// 半径の推定値が0に近づいても停止しないよう、競技規定の最小半径で下限を設ける
 	if (radiusMm < LATERAL_ACCEL_MIN_RADIUS_MM) radiusMm = LATERAL_ACCEL_MIN_RADIUS_MM;
-	return fminf(straightSpeed, sqrtf(fmaxf(0.0f, lateralAccel) * (float)radiusMm * 0.001f));
+	float speedSquared = lateralAccel * (float)radiusMm * 0.001f;
+	if (radiusMm < LATERAL_ACCEL_HIGH_RADIUS_MM)
+	{
+		const float high = lateralAccel * (float)LATERAL_ACCEL_HIGH_RADIUS_MM * 0.001f;
+		// 小さい半径ほど速くなる設定は、R300の速度で頭打ちにする
+		const float low = fminf(high, lateralAccelR100 * (float)LATERAL_ACCEL_MIN_RADIUS_MM * 0.001f);
+		speedSquared = low + (high - low) * (float)(radiusMm - LATERAL_ACCEL_MIN_RADIUS_MM) /
+			(float)(LATERAL_ACCEL_HIGH_RADIUS_MM - LATERAL_ACCEL_MIN_RADIUS_MM);
+	}
+	return fminf(straightSpeed, sqrtf(fmaxf(0.0f, speedSquared)));
 }
 /////////////////////////////////////////////////////////////////////
 // モジュール名 readLogDistanceSlip

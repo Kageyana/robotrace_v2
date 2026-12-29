@@ -97,7 +97,7 @@ CLIでのSWD書込み・ST-Linkデバッグは許可済み。ただし機体とS
 
 | 対象 | 定義・実装 |
 | --- | --- |
-| 速度・加速度 | `speedParameters.h`の`SPEED_PARAM_FIELDS`、`control.c`、`courseAnalysis.c`、`pathFollower.c`。共通・DISTANCE系・PATH群・PATH系最高速度群に分ける。SD保存51項目。旋回の目標速度は群ごとの横加速度から`sqrt(横加速度×半径)`で求め、直線速度を上限とする。メタデータは走行で使った群の値を従来の15キーと`latAccel`で出力する（4096B上限、残り約30B。ブランチ名の長さでも変わる）。[速度パラメータ群](doc/speed-parameter-groups.md) |
+| 速度・加速度 | `speedParameters.h`の`SPEED_PARAM_FIELDS`、`control.c`、`courseAnalysis.c`、`pathFollower.c`。共通・DISTANCE系・PATH群・PATH系最高速度群に分ける。SD保存54項目。旋回の目標速度は群ごとの横加速度（R300以上用とR100用の2値）から`sqrt(横加速度×半径)`で求め、直線速度を上限とする。メタデータは走行で使った群の値を従来の15キーと`latAccel`・`latAccelR100`で出力する（4096B上限、残り約50Bの見込み。ブランチ名の長さでも変わる）。[速度パラメータ群](doc/speed-parameter-groups.md) |
 | PID・速度FF | `PIDcontrol.h/.c`、`setup.c`。[走行モード別ゲイン](doc/mode-control-gains.md) |
 | ライン校正・取得 | `lineSensor.h/.c`。[取得優先度](doc/line-acquisition-priority.md) |
 | 緊急停止・マーカー・ゲイン切替 | `emergencyStop.h/.c`、`markerSensor.h/.c`、`control.h/.c`。[計画ROCゲイン切替](doc/plan-roc-gain.md)、[DISTANCE/SLIPのマーカー補正](doc/marker-distance-correction.md) |

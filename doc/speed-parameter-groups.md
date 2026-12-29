@@ -5,26 +5,29 @@
 | 群（画面の表示名） | 項目（メンバー） | 使用する走行方式 |
 | --- | --- | --- |
 | 共通（COMMON） | `search`、`stop`、`decelLeadMm`、`pathSpeedSet` | 一次走行速度、ゴール後の速度（2026-12-24から未使用。ゴール直後に目標0にする）、全2次走行の減速先行距離、PATH系で使う群の選択 |
-| DISTANCE系（DISTANCE） | `bstStraight`、`distLatAccel`、`distAcceleF`、`distAcceleD` | DISTANCE、SLIP |
-| PATH群（PATH） | `pathBstStraight`、`pathLatAccel`、`acceleF`、`acceleD` | `pathSpeedSet`=PATHのときのPATH系4方式 |
-| PATH系最高速度群（PATH MAX） | `maxBstStraight`、`maxLatAccel`、`maxAcceleF`、`maxAcceleD` | `pathSpeedSet`=MAXのときのPATH系4方式 |
+| DISTANCE系（DISTANCE） | `bstStraight`、`distLatAccel`、`distLatAccelR100`、`distAcceleF`、`distAcceleD` | DISTANCE、SLIP |
+| PATH群（PATH） | `pathBstStraight`、`pathLatAccel`、`pathLatAccelR100`、`acceleF`、`acceleD` | `pathSpeedSet`=PATHのときのPATH系4方式 |
+| PATH系最高速度群（PATH MAX） | `maxBstStraight`、`maxLatAccel`、`maxLatAccelR100`、`maxAcceleF`、`maxAcceleD` | `pathSpeedSet`=MAXのときのPATH系4方式 |
 
 - PATH系4方式はPATH、SHORTCUT、PATH_CURVE、SHORTCUT_CURVE。`pathSpeedSet`はSDに保存され、既定値はPATH群。自動走行では`auto_run.txt`の走ごとの指定を優先する（下記）。
-- 直線速度の既定値は3群とも`control.h`の`PARAM_BOOST_STRAIGHT`、横加速度の既定値は3群とも`PARAM_LATERAL_ACCEL`（設定範囲1～30m/s²、画面の刻み0.5m/s²）、加減速度の既定値は3群とも`MACHINEACCELE`=3.4m/s²、`MACHINEDECREACE`=3.0m/s²とする。
+- 直線速度の既定値は3群とも`control.h`の`PARAM_BOOST_STRAIGHT`、横加速度の既定値は3群ともR300以上用・R100用の両方が`PARAM_LATERAL_ACCEL`=10m/s²（設定範囲1～30m/s²、画面の刻み0.5m/s²）、加減速度の既定値は3群とも`MACHINEACCELE`=3.4m/s²、`MACHINEDECREACE`=3.0m/s²とする。
 - DISTANCE/SLIP計画は、以前は加減速度を定数`MACHINEACCELE/MACHINEDECREACE`で制限していた。現在は`distAcceleF/distAcceleD`を使う。既定値は以前の定数と同じ。
 - PATH系の速度群は経路速度計画を作るときに決まり、走行中の目標速度の加減速制限にも同じ群を使う。計画を作った後に画面で群を切り替えても、作り直すまで走行には反映されない。
 
 ## 旋回の目標速度
 
-`asignVelocity()`が、計画に使う曲率半径R[m]と、選んだ群の横加速度a[m/s²]・直線速度から求める。
+`asignVelocity()`が、計画に使う曲率半径R[m]と、選んだ群の2つの横加速度（`*LatAccel`と`*LatAccelR100`）[m/s²]・直線速度から求める。
 
 `目標速度 = min(直線速度, sqrt(a × R))`
 
+- aは、R300以上で`*LatAccel`、R100で`*LatAccelR100`とする。R100～R300は、速度の2乗がRに対して直線になるように補間する（横加速度は曲率1/Rに対して直線になる）。
+- 2つに同じ値を入れると、全半径で`sqrt(a × R)`になる（1値だったときと同じ速度）。
+- `*LatAccelR100`が`*LatAccel`の3倍を超えると、R100の速度がR300を上回る。この場合はR300の速度で頭打ちにする。
 - R2800以上（`ROC_STRAIGHT_TH`）とクロス前後の直線扱いの区間は、横加速度によらず直線速度にする。
 - R100（競技規定の最小半径）未満はR100として計算する。半径の推定値が0に近い点で停止しないようにするため。
 - 求めた速度に、先行減速・加減速度の制約・10m/sの上限を従来どおり適用する。SLIPの増減速も従来どおりDISTANCEの計画に掛ける。
 - 以前の曲率別速度表（R1500～R100の11段階）は使わない。段の境目で速度が不連続に変わり、同じ段の中では半径の小さい側ほど横加速度が大きかった。
-- 値の目安とシミュレータでの比較は[検証結果](lateral-accel-speed.md)を参照する。実機では未確認。
+- 値の目安とシミュレータでの比較は[検証結果](lateral-accel-speed.md)を参照する。2値の設定は実機で未確認。
 
 ## 自動走行での速度群
 
@@ -51,19 +54,21 @@ PATH・SHORTCUTとPATH_CURVE・SHORTCUT_CURVEの違いは、速度に使う曲�
 
 ## SD保存形式
 
-`targetSpeeds.txt`は51項目、各`%04d,`（実値×100）、末尾カンマあり、改行なし、255B。先頭19項目は旧形式と同じ順序で、その後に次の32項目を続ける。
+`targetSpeeds.txt`は54項目、各`%04d,`（実値×100）、末尾カンマあり、改行なし、270B。先頭19項目は旧形式と同じ順序で、その後に次の35項目を続ける。
 
-`pathBstStraight～pathBst100（12項目）,distAcceleF,distAcceleD,maxBstStraight～maxBst100（12項目）,maxAcceleF,maxAcceleD,pathSpeedSet,distLatAccel,pathLatAccel,maxLatAccel`
+`pathBstStraight～pathBst100（12項目）,distAcceleF,distAcceleD,maxBstStraight～maxBst100（12項目）,maxAcceleF,maxAcceleD,pathSpeedSet,distLatAccel,pathLatAccel,maxLatAccel,distLatAccelR100,pathLatAccelR100,maxLatAccelR100`
 
 `pathSpeedSet`は0（PATH群）または100（PATH系最高速度群）で保存する。先頭19項目の`shortCut`（17番目）と`pathReplay`（19番目）は未使用で、旧形式ファイルの読込位置を保つために保存位置だけ残している。画面には表示しない。
 
-旧19項目のファイルを読むと、`pathBst*`と`maxBst*`には同じファイルの`bst*`の値、`maxAcceleF/maxAcceleD`には`acceleF/acceleD`の値が入る（旧形式ではPATH系とDISTANCEが同じ速度表、PATH系が`acceleF/acceleD`を使っていたため）。`distAcceleF/distAcceleD/pathSpeedSet`は既定値で補う。その後51項目で書き直される。
+旧19項目のファイルを読むと、`pathBst*`と`maxBst*`には同じファイルの`bst*`の値、`maxAcceleF/maxAcceleD`には`acceleF/acceleD`の値が入る（旧形式ではPATH系とDISTANCEが同じ速度表、PATH系が`acceleF/acceleD`を使っていたため）。`distAcceleF/distAcceleD/pathSpeedSet`は既定値で補う。その後54項目で書き直される。
 
-48項目のファイルを読むと、横加速度3項目だけを既定値で補って書き直す。旧速度表からの換算はしない。`bst1500`～`bst100`、`pathBst1500`～`pathBst100`、`maxBst1500`～`maxBst100`は未使用だが、値と保存位置は残す。51項目のファイルを以前のファームウェアで読むと、先頭48項目だけが使われ、元の速度表で走る。
+51項目のファイルを読むと、R100用の3項目へ同じ群の横加速度を入れて書き直す。目標速度は変わらない。
+
+48項目のファイルを読むと、横加速度6項目だけを既定値で補って書き直す。旧速度表からの換算はしない。`bst1500`～`bst100`、`pathBst1500`～`pathBst100`、`maxBst1500`～`maxBst100`は未使用だが、値と保存位置は残す。項目の多いファイルを以前のファームウェアで読むと、先頭の48または51項目だけが使われる（48項目の版は元の速度表、51項目の版は1つの横加速度で走る）。
 
 ## ログメタデータ
 
-メタデータは4096B未満に収める必要があり、変更前の時点で約3960B使っていた。全群の値は出力せず、変更前と同じ15キー（`tgtParam.bstStraight`～`tgtParam.bst100`、`tgtParam.acceleF`、`tgtParam.acceleD`、`tgtParam.decelLeadMm`）に、その走行の計画で使った群の値を出力する。`tgtParam.bst1500`～`tgtParam.bst100`は、横加速度から求めた各半径の目標速度になる。使った横加速度は`latAccel`に出力する（このキーがないログは旧速度表）。
+メタデータは4096B未満に収める必要があり、変更前の時点で約3960B使っていた。全群の値は出力せず、変更前と同じ15キー（`tgtParam.bstStraight`～`tgtParam.bst100`、`tgtParam.acceleF`、`tgtParam.acceleD`、`tgtParam.decelLeadMm`）に、その走行の計画で使った群の値を出力する。`tgtParam.bst1500`～`tgtParam.bst100`は、横加速度から求めた各半径の目標速度になる。使った横加速度は`latAccel`と`latAccelR100`に出力する（`latAccel`がないログは旧速度表、`latAccelR100`だけがないログは1値）。
 
 | ログの方式 | `tgtParam.bst*` | `tgtParam.acceleF/acceleD` |
 | --- | --- | --- |

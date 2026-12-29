@@ -9,7 +9,7 @@
 | 1 | 走行概要・参照ログ | ログ番号、方式、自動走行番号、一次・SLIP・経路参照、短縮レベル、停止理由、終了時マーカー、記録行数、終了時電圧 |
 | 2 | ファームウェア識別 | fwVersion、gitCommit、branch、buildDate、buildTime |
 | 3 | 記録形式・整合性 | データCRC、スキーマCRC、XY派生版・距離基準、記録目標間隔 |
-| 4 | 速度・加減速設定 | tgtParamの15項目と`latAccel`（旋回の目標速度に使った横加速度[m/s²]）。`bst1500`～`bst100`は横加速度から求めた各半径の速度。速度・加減速度は走行で使った群の値を`bst*`・`acceleF/acceleD`のキーで出力する。PATH系ログで使った速度群は概要の`pathSpeedSetUsed`。メタデータ全体は4096B未満に収める（2026-12のPATH系ログの実測は最大4048B。`latAccel`の追加で約15B増える）。群と旧ログとの違いは[速度パラメータ群](speed-parameter-groups.md) |
+| 4 | 速度・加減速設定 | tgtParamの15項目と`latAccel`・`latAccelR100`（旋回の目標速度に使ったR300以上用・R100用の横加速度[m/s²]。`latAccelR100`がないログは1値で、全半径に`latAccel`を使った）。`bst1500`～`bst100`は横加速度から求めた各半径の速度。速度・加減速度は走行で使った群の値を`bst*`・`acceleF/acceleD`のキーで出力する。PATH系ログで使った速度群は概要の`pathSpeedSetUsed`。メタデータ全体は4096B未満に収める（2026-12-29のPATH_CURVEの実測は最大4075B。その後の`latAccelR100`の追加と単位2項目の削除で約29B減る見込み）。群と旧ログとの違いは[速度パラメータ群](speed-parameter-groups.md) |
 | 5 | PID・速度FF | ラインゲイン切替版、ライン・角速度FB・平均速度PID、速度FF、角速度PID |
 | 6 | 経路追従・短縮設定 | shortcutSettings、制御・白線・推定器・進捗・FFの版、先読み、未照合加速保留、喪失停止条件 |
 | 7 | 経路追従の結果 | 周期距離、終了時信頼度・観測経過時間・bias、累積進捗補正量・採用数・終了理由 |
@@ -20,7 +20,7 @@
 
 ## 値の意味と互換性
 
-- `optimalTrace`以外のキー・値・単位・数値桁数・出力条件は維持する。既存ログは書き換えない。CSVの時系列列とbinレコードの順序・長さはメタデータの順序とは独立する。
+- `optimalTrace`以外のキー・値・単位・数値桁数・出力条件は維持する。例外として、容量を空けるため、値が固定で読む側もなかった`slipLatAlphaUnit`（rad/s2）と`slipLatTangentUnit`（m/s2）の出力を2026-12-29にやめた。単位は変わらない。既存ログは書き換えない。CSVの時系列列とbinレコードの順序・長さはメタデータの順序とは独立する。
 - `optimalTrace`は開始時に固定した方式とSLIP参照有無から、`PRIMARY/DISTANCE/SLIP/SHORTCUT/PATH/PATH_CURVE/SHORTCUT_CURVE`の文字列で保存する（例：`optimalTrace=PATH_CURVE,`）。SLIPは内部番号2で、有効なSLIP参照ログ番号がある場合に区別する。手動走行でも実方式名を保存する。
 - 機体読込は`logMetadataReadMode()`で方式名の文字列だけを受理し、旧数値表記（`0`、`2.00`等）・未定義名・重複を拒否する。SLIPの内部番号は2。PC解析でもこの文字列対応を使い、`optimalTrace`を直接float/int変換しない。過去走行専用スクリプトの数値前提は、新ログへ適用する前に更新する。
 - `requestedMode`と`autoRunNumber`は自動走行の要求方式・走行番号。手動は従来どおり`MANUAL`・0。一次参照やSLIP参照の番号も併せて確認する。

@@ -1703,7 +1703,7 @@ void readTgtspeeds(void)
 		repair = true;
 	}
 
-	// 旧19項目のファイルでは、PATH系の曲率別速度へ共用していた保存値を引き継ぐ。
+	// 旧19項目のファイルではPATH系の曲率別速度へ、51項目のファイルではR100用の横加速度へ、共用していた保存値を引き継ぐ。
 #define SPEED_PARAM_INHERIT(member, source) \
 	if (!present[SPEED_PARAM_##member] && present[SPEED_PARAM_##source]) \
 	{ \
