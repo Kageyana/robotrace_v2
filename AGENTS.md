@@ -97,7 +97,7 @@ CLIでのSWD書込み・ST-Linkデバッグは許可済み。ただし機体とS
 
 | 対象 | 定義・実装 |
 | --- | --- |
-| 速度・加速度 | `speedParameters.h`の`SPEED_PARAM_FIELDS`、`control.c`、`courseAnalysis.c`、`pathFollower.c`。共通・DISTANCE系・PATH群・PATH系最高速度群に分ける。SD保存48項目。メタデータは走行で使った群の値を従来の15キーで出力する（4096B上限、残り約110B）。[速度パラメータ群](doc/speed-parameter-groups.md) |
+| 速度・加速度 | `speedParameters.h`の`SPEED_PARAM_FIELDS`、`control.c`、`courseAnalysis.c`、`pathFollower.c`。共通・DISTANCE系・PATH群・PATH系最高速度群に分ける。SD保存51項目。旋回の目標速度は群ごとの横加速度から`sqrt(横加速度×半径)`で求め、直線速度を上限とする。メタデータは走行で使った群の値を従来の15キーと`latAccel`で出力する（4096B上限、残り約30B。ブランチ名の長さでも変わる）。[速度パラメータ群](doc/speed-parameter-groups.md) |
 | PID・速度FF | `PIDcontrol.h/.c`、`setup.c`。[走行モード別ゲイン](doc/mode-control-gains.md) |
 | ライン校正・取得 | `lineSensor.h/.c`。[取得優先度](doc/line-acquisition-priority.md) |
 | 緊急停止・マーカー・ゲイン切替 | `emergencyStop.h/.c`、`markerSensor.h/.c`、`control.h/.c`。[計画ROCゲイン切替](doc/plan-roc-gain.md)、[DISTANCE/SLIPのマーカー補正](doc/marker-distance-correction.md) |
@@ -126,12 +126,12 @@ CLIでのSWD書込み・ST-Linkデバッグは許可済み。ただし機体とS
 | 一次 | 0 | 通常ライン走行。後続の基準ログを取得 |
 | DISTANCE | 2 | 一次の距離・曲率からPPAD速度計画 |
 | SLIP | 2 | 一次計画へ同じ一次参照の直前DISTANCEのスリップを反映。要求方式・`slipSourceLogNumber`で識別 |
-| SHORTCUT | 3 | 一次経路をLevel 1回廊で短縮し、短縮後の曲率で速度表を使用 |
-| PATH | 4 | 一次経路を20mm再標本化し、経路の曲率で速度表を使用 |
-| PATH_CURVE | 5 | PATH形状と曲率別速度表 |
-| SHORTCUT_CURVE | 6 | SHORTCUT形状と一次曲率由来の速度表 |
+| SHORTCUT | 3 | 一次経路をLevel 1回廊で短縮し、短縮後の曲率と横加速度で速度を決定 |
+| PATH | 4 | 一次経路を20mm再標本化し、経路の曲率と横加速度で速度を決定 |
+| PATH_CURVE | 5 | PATH形状。曲率と横加速度で速度を決定 |
+| SHORTCUT_CURVE | 6 | SHORTCUT形状。一次曲率と横加速度で速度を決定 |
 
-番号1は廃止・再利用禁止。未定義モードを拒否する。DISTANCE/SLIPはDISTANCE系の速度表・加減速度を使う。PATH系4方式は、SD保存の`pathSpeedSet`で選んだPATH群またはPATH系最高速度群の速度表・加減速度を使い、`PATH_CURVE_MAX_SPEED_MPS`（10m/s）を上限とする。PATH・SHORTCUTの固定速度上限は廃止した。加減速・先行減速・機体上限を維持する。
+番号1は廃止・再利用禁止。未定義モードを拒否する。DISTANCE/SLIPはDISTANCE系の直線速度・横加速度・加減速度を使う。PATH系4方式は、SD保存の`pathSpeedSet`で選んだPATH群またはPATH系最高速度群の直線速度・横加速度・加減速度を使い、`PATH_CURVE_MAX_SPEED_MPS`（10m/s）を上限とする。PATH・SHORTCUTの固定速度上限は廃止した。加減速・先行減速・機体上限を維持する。
 
 PATH系は制御版32、推定器4、曲率FF3、白線地図版4、進捗補正版7（[横滑りモデル](doc/path-slip-model.md)）。4方式で白線地図・自己位置推定・未照合加速保留を共用する。一次地図の弱い単一白線は前後の通常観測の中点に最も近い実測点を選び、整合する孤立点だけを採用する。前後照合では各反復で投影先のない履歴点を最大2点まで除外し、対応済み16点以上を必要とする。通常法線補正に加え、`pathProgress`が白線履歴から識別可能な前後差だけを段階適用する。前後差120mm以内・前後0.5mm/1ms（受理した補正先は到達・400ms・別解や不一致まで保持）、法線0.2mm/1ms、合計位置0.55mm/1ms、方位0.02deg/1ms、bias±5deg/sを上限とし、生距離・CSV XYを変更しない。版30のPATH系はマーカー自己位置補正を実行しない。`lineAlpha_x1000=0`でEKFと新しい前後補正を無効にする。
 

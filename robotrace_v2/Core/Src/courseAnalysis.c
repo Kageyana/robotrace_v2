@@ -1074,45 +1074,31 @@ cleanup:
 }
 /////////////////////////////////////////////////////////////////////
 // モジュール名 asignVelocity
-// 処理概要     曲率半径に応じた目標速度を割り当てる
-// 引数         table: 使用する曲率別速度表（DISTANCE系・PATH群・PATH系最高速度群）, ROC: 曲率半径[mm]
+// 処理概要     曲率半径と横加速度の設定値から目標速度を求める
+//              旋回は sqrt(横加速度×曲率半径)、上限は直線速度。ROC_STRAIGHT_TH以上は直線とみなす
+// 引数         table: 使用する速度群（DISTANCE系・PATH群・PATH系最高速度群）, ROC: 曲率半径[mm]
 // 戻り値       目標速度[m/s]
 /////////////////////////////////////////////////////////////////////
 float asignVelocity(SpeedTableId table, int16_t ROC)
 {
-	// 曲率半径の区分ごとに、DISTANCE系・PATH群・PATH系最高速度群の速度を並べる
-#define SPEED_TABLE_PICK(distMember, pathMember, maxMember) \
-	((table == SPEED_TABLE_PATH_MAX) ? tgtParam.maxMember : \
-	((table == SPEED_TABLE_PATH) ? tgtParam.pathMember : tgtParam.distMember))
-	const int16_t absROC = (int16_t)abs(ROC);
-	float ret;
+	float straightSpeed = tgtParam.bstStraight;
+	float lateralAccel = tgtParam.distLatAccel;
+	if (table == SPEED_TABLE_PATH)
+	{
+		straightSpeed = tgtParam.pathBstStraight;
+		lateralAccel = tgtParam.pathLatAccel;
+	}
+	else if (table == SPEED_TABLE_PATH_MAX)
+	{
+		straightSpeed = tgtParam.maxBstStraight;
+		lateralAccel = tgtParam.maxLatAccel;
+	}
 
-	if (absROC <= 100)
-		ret = SPEED_TABLE_PICK(bst100, pathBst100, maxBst100);
-	else if (absROC <= 200)
-		ret = SPEED_TABLE_PICK(bst200, pathBst200, maxBst200);
-	else if (absROC <= 300)
-		ret = SPEED_TABLE_PICK(bst300, pathBst300, maxBst300);
-	else if (absROC <= 400)
-		ret = SPEED_TABLE_PICK(bst400, pathBst400, maxBst400);
-	else if (absROC <= 500)
-		ret = SPEED_TABLE_PICK(bst500, pathBst500, maxBst500);
-	else if (absROC <= 600)
-		ret = SPEED_TABLE_PICK(bst600, pathBst600, maxBst600);
-	else if (absROC <= 700)
-		ret = SPEED_TABLE_PICK(bst700, pathBst700, maxBst700);
-	else if (absROC <= 800)
-		ret = SPEED_TABLE_PICK(bst800, pathBst800, maxBst800);
-	else if (absROC <= 1000)
-		ret = SPEED_TABLE_PICK(bst1000, pathBst1000, maxBst1000);
-	else if (absROC <= 1300)
-		ret = SPEED_TABLE_PICK(bst1300, pathBst1300, maxBst1300);
-	else if (absROC <= 1500)
-		ret = SPEED_TABLE_PICK(bst1500, pathBst1500, maxBst1500);
-	else
-		ret = SPEED_TABLE_PICK(bstStraight, pathBstStraight, maxBstStraight);
-#undef SPEED_TABLE_PICK
-	return ret;
+	int32_t radiusMm = abs((int32_t)ROC);
+	if ((float)radiusMm >= ROC_STRAIGHT_TH) return straightSpeed;
+	// 半径の推定値が0に近づいても停止しないよう、競技規定の最小半径で下限を設ける
+	if (radiusMm < LATERAL_ACCEL_MIN_RADIUS_MM) radiusMm = LATERAL_ACCEL_MIN_RADIUS_MM;
+	return fminf(straightSpeed, sqrtf(fmaxf(0.0f, lateralAccel) * (float)radiusMm * 0.001f));
 }
 /////////////////////////////////////////////////////////////////////
 // モジュール名 readLogDistanceSlip

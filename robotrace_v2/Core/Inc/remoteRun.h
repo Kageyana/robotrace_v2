@@ -11,7 +11,7 @@
 // シンボル定義
 //====================================//
 #define REMOTE_RUN_MAGIC 0x4F545541U // "AUTO"
-#define REMOTE_RUN_VERSION 3U // 3: ゲインの指示へ経路追従の横偏差・方位偏差ゲインを追加
+#define REMOTE_RUN_VERSION 4U // 4: 速度の指示へ横加速度3項目を追加
 #define REMOTE_RUN_GAIN_COUNT 22U // gainsの項目数。順序はremoteRun.cのgainFieldsを正とする
 #define REMOTE_RUN_RECEIVER_WAIT_MS 15000U // 調整パラメータ: SD保存後、PCがログ受信を始めるまで待つ上限[ms]。
 #define REMOTE_RUN_RECEIVER_LINK_MS 5000U // 調整パラメータ: 上記の待機を打ち切る生存信号の途切れ[ms]。
@@ -25,7 +25,7 @@
 typedef enum
 {
 	REMOTE_RUN_OP_OPEN = 1, // 1走分の受付を開始する
-	REMOTE_RUN_OP_SPEEDS,   // speedsの48項目をこの走行だけに使う
+	REMOTE_RUN_OP_SPEEDS,   // speedsの51項目をこの走行だけに使う
 	REMOTE_RUN_OP_PLAN,     // arg0: 走行モード番号(BOOST_*)、arg1: 下位16bitが一次ログ番号、上位16bitがSLIPの元にするDISTANCEログ番号（SLIP以外は0）
 	REMOTE_RUN_OP_START,    // arg0: 1なら旋回校正から、0なら保存済み校正値で開始する
 	REMOTE_RUN_OP_CLOSE,    // 開始せずに終える
