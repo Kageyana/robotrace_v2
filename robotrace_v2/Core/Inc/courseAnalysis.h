@@ -54,6 +54,8 @@ static inline bool isSupportedRunMode(uint8_t mode)
 
 #define ROC_STRAIGHT_TH 2800.0F		// 直線とみなす曲率半径の閾値[mm]
 #define ROC_STRAIGHT_MAX 3000.0F		// 直線とみなす曲率半径の閾値[mm]
+#define LATERAL_ACCEL_MIN_RADIUS_MM 100	// 横加速度から旋回速度を求めるときの曲率半径の下限[mm]。競技規定の最小半径。値↓で急カーブの下限速度が低下
+#define LATERAL_ACCEL_HIGH_RADIUS_MM 300	// *LatAccelをそのまま使う曲率半径の下限[mm]。これより小さい半径は*LatAccelR100との間を補間する。値↑でR100用の値が効く範囲が広がる
 
 // 速度計画用ROCの調整パラメータ。停止中の解析だけに適用する。
 #define PLAN_ROC_FILTER_MIN_RADIUS_MM 700.0F // 窓内すべてがこの半径以上のときだけ符号付き曲率を平均する[mm]。

@@ -34,6 +34,7 @@ bool initCurrent = false;	// 電流センサ初期化状況	false:初期化失�
 static bool softreset = false;		// ソフトウェアリセット	false:リセット未実行	true:リセット実行
 static bool normalStopHolding = false; // 通常ゴールの速度0検出後の停止制御保持中
 static uint32_t normalStopHoldTick = 0U; // 通常ゴールで速度0を初めて検出した時刻[ms]
+static volatile bool emergencyBraking = false; // 緊急停止のブレーキ中。1ms処理が速度目標0の出力を続ける
 uint8_t autoStart = 0;				// 5走を自動で開始する
 int16_t autoStartAnalyze = 0; 		// 自動走行で使用するログの解析番号
 
@@ -623,6 +624,159 @@ static bool blockRunStartIfNeeded(void)
 	showRunStartBlocked(getRunStartBlockReason());
 	return true;
 }
+/////////////////////////////////////////////////////////////////////
+// モジュール名 beginEmergencyBrake
+// 処理概要     緊急停止のブレーキを始める。2回目以降の呼び出しでは何もしない
+// 引数         なし
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+static void beginEmergencyBrake(void)
+{
+	if (emergencyBraking) return;
+	goalTime = cntRun;
+	setTargetSpeed(0.0F);
+	emergencyBraking = true;
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 runEmergencyBraking
+// 処理概要     緊急停止のブレーキ中かを返す
+// 引数         なし
+// 戻り値       true: ブレーキ中 false: 通常
+/////////////////////////////////////////////////////////////////////
+bool runEmergencyBraking(void) { return emergencyBraking; }
+/////////////////////////////////////////////////////////////////////
+// モジュール名 updateDistanceTargetSpeed
+// 処理概要     走行距離から速度計画の区間を進め、距離基準走行の目標速度を設定する
+// 引数         なし
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+static void updateDistanceTargetSpeed(void)
+{
+	if (numPPADarry > 0)
+	{
+		if (optimalIndex >= numPPADarry)
+		{
+			optimalIndex = numPPADarry - 1;
+		}
+		const int32_t segmentPulse = encMM(CALCDISTANCE);		// セグメント距離をパルスに変換
+		int32_t remainingPulse = encTotalOptimal - DistanceOptimal;	// セグメント内の残りパルス数
+		if (segmentPulse > 0)
+		{
+			while (remainingPulse >= segmentPulse && (optimalIndex + 1) < numPPADarry)
+			{
+				DistanceOptimal += segmentPulse;	// 次の距離セグメントへ
+				remainingPulse -= segmentPulse;		// セグメント内の残りパルス数を更新
+				optimalIndex++;						// 速度計画インデックス更新
+			}
+		}
+		if (remainingPulse < 0)
+		{
+			remainingPulse = 0;
+			DistanceOptimal = encTotalOptimal;
+		}
+		// 速度計画から速度を取得
+		boostSpeed = PPAD[optimalIndex].boostSpeed;
+		if ((optimalIndex + 1) >= numPPADarry)
+		{
+			DistanceOptimal = encTotalOptimal - remainingPulse;
+		}
+	}
+	else
+	{
+		boostSpeed = tgtParam.search;
+	}
+	// 目標速度に設定
+	setTargetSpeed(boostSpeed);
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 runMotorOutput1ms
+// 処理概要     走行中・ゴール停止・緊急停止の目標速度とモーター出力を更新する。
+//              SD書き込みでメインループが止まっても出力を続けるため、1ms処理のPID計算後に呼ぶ
+// 引数         なし
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+void runMotorOutput1ms(void)
+{
+	if (emergencyBraking)
+	{
+		motorCommandOutSynth(0, veloCtrl.pwm, 0);
+		return;
+	}
+	switch (patternTrace)
+	{
+	case 11:
+		// スタートマーカー通過まで
+		if (optimalTrace == BOOST_DISTANCE)
+		{
+			const float startSpeed = PPAD[0].boostSpeed / 2.0F;
+			setTargetSpeed((startSpeed > 1.5F) ? 1.5F : startSpeed);
+		}
+		else
+		{
+			setTargetSpeed(tgtParam.search);
+		}
+		motorCommandOutSynth(lineTraceCtrl.pwm, veloCtrl.pwm, 0);
+		break;
+	case 12:
+		if (optimalTrace == BOOST_NONE)
+		{
+			// 探索走行
+			setTargetSpeed(tgtParam.search);
+			motorCommandOut(veloCtrlL.pwm, veloCtrlR.pwm);
+		}
+		else if (optimalTrace == BOOST_DISTANCE)
+		{
+			// 目標速度はゲイン切替とマーカー補正の後にrunStateUpdate1msが更新する。
+			motorCommandOut(veloCtrlL.pwm, veloCtrlR.pwm);
+		}
+		else if (isPathRunMode(optimalTrace))
+		{
+			// 経路再走行。通常はヨーレート制御、ロスト時はライン制御へ連続的に切り替える。
+			boostSpeed = pathFollowerGetTargetSpeedMps();
+			setTargetSpeed(boostSpeed);
+			const uint16_t pathBlend = pathFollowerGetPathBlendPermille();
+			int32_t steeringPwm = ((int32_t)yawRateCtrl.pwm * pathBlend)
+				+ ((int32_t)lineTraceOmegaFBCtrl.pwm * (1000 - pathBlend));
+			steeringPwm /= 1000;
+			motorCommandOutSynth(0, veloCtrl.pwm, steeringPwm);
+		}
+		break;
+	case PATTERN_GOAL_STOP:
+		// 速度0の検出後も機体が滑り・回転していることがあるため、保持が終わるまでライン追従を続ける。
+		setTargetSpeed(0.0F);
+		motorCommandOut(veloCtrlL.pwm, veloCtrlR.pwm);
+		break;
+	default:
+		break;	// 発進前・停止後・帰還中の出力は、それぞれの処理が行う
+	}
+}
+/////////////////////////////////////////////////////////////////////
+// モジュール名 runStateUpdate1ms
+// 処理概要     1ms処理の終わりに、緊急停止・ゴール停止への移行と距離基準走行の速度計画を更新する
+// 引数         なし
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+void runStateUpdate1ms(void)
+{
+	if (patternTrace <= 10U || patternTrace >= 100U) return;
+	if (emcStop != 0U)
+	{
+		beginEmergencyBrake();	// 表示・保存とpatternTraceの変更はメインループが行う
+		return;
+	}
+	if (patternTrace != 12U) return;
+	if (optimalTrace == BOOST_DISTANCE) updateDistanceTargetSpeed();
+	if (SGmarker >= COUNT_GOAL)
+	{
+		// 全モードでゴールマーカー確認後は、速度目標0の角速度FBライン追従による停止へ移る。
+		goalTime = cntRun;
+		normalStopHolding = false;
+		normalStopHoldTick = 0U;
+		beginWheelBrake();
+		setTargetSpeed(0.0F);
+		patternTrace = PATTERN_GOAL_STOP;
+	}
+}
 ///////////////////////////////////////////////////////////////////////////
 // モジュール名 systemLoop
 // 処理概要     メインループ
@@ -640,7 +794,7 @@ void loopSystem(void)
     // 緊急停止処理
 	if (patternTrace > 10 && patternTrace < 100 && emcStop > 0)
 	{
-		goalTime = cntRun;
+		beginEmergencyBrake();	// 通常は1ms処理が先に始めている
 		patternTrace = 255;
 		emergencyStop();
 	}
@@ -893,27 +1047,7 @@ void loopSystem(void)
 		break;
 
 	case 11:
-		// スタートマーカー通過までの走行
-		if(optimalTrace == BOOST_DISTANCE)
-		{
-			if(PPAD[0].boostSpeed/2 > 1.5F)
-			{
-				setTargetSpeed(1.5F); // 目標速度
-			}
-			else
-			{
-				setTargetSpeed(PPAD[0].boostSpeed/2); // 目標速度
-			}
-			
-		}
-		else
-		{
-			setTargetSpeed(tgtParam.search); // 目標速度
-		}
-		// ライントレース
-		motorCommandOutSynth(lineTraceCtrl.pwm, veloCtrl.pwm, 0);
-		// motorCommandOut(veloCtrlL.pwm,veloCtrlR.pwm);
-
+		// スタートマーカー通過までの走行。目標速度とモーター出力はrunMotorOutput1msが更新する。
 		// スタートマーカーを通過したら本走行に移行
 		if (SGmarker > 0)
 		{
@@ -963,78 +1097,7 @@ void loopSystem(void)
 		}
 		break;
 	case 12:
-		// 目標速度設定
-		if (optimalTrace == BOOST_NONE)
-		{
-			// 探索走行
-			setTargetSpeed(tgtParam.search);
-			// ライントレース
-			// motorCommandOutSynth(lineTraceOmegaFBCtrl.pwm, veloCtrl.pwm, 0);
-			motorCommandOut(veloCtrlL.pwm,veloCtrlR.pwm);
-		}
-		else if (optimalTrace == BOOST_DISTANCE)
-		{
-			// 距離基準2次走行
-			if (numPPADarry > 0)
-			{
-				if (optimalIndex >= numPPADarry)
-				{
-					optimalIndex = numPPADarry - 1;
-				}
-				const int32_t segmentPulse = encMM(CALCDISTANCE);		// セグメント距離をパルスに変換
-				int32_t remainingPulse = encTotalOptimal - DistanceOptimal;	// セグメント内の残りパルス数
-				if (segmentPulse > 0)
-				{
-					while (remainingPulse >= segmentPulse && (optimalIndex + 1) < numPPADarry)
-					{
-						DistanceOptimal += segmentPulse;	// 次の距離セグメントへ
-						remainingPulse -= segmentPulse;		// セグメント内の残りパルス数を更新
-						optimalIndex++;						// 速度計画インデックス更新
-					}
-				}
-				if (remainingPulse < 0)
-				{
-					remainingPulse = 0;
-					DistanceOptimal = encTotalOptimal;
-				}
-				// 速度計画から速度を取得
-				boostSpeed = PPAD[optimalIndex].boostSpeed;
-				if ((optimalIndex + 1) >= numPPADarry)
-				{
-					DistanceOptimal = encTotalOptimal - remainingPulse;
-				}
-			}
-			else
-			{
-				boostSpeed = tgtParam.search;
-			}
-			// 目標速度に設定
-			setTargetSpeed(boostSpeed);
-			// モーター出力
-			// motorCommandOutSynth(lineTraceOmegaFBCtrl.pwm, veloCtrl.pwm, 0);
-			motorCommandOut(veloCtrlL.pwm,veloCtrlR.pwm);
-		}
-		else if (isPathRunMode(optimalTrace))
-		{
-			// 経路再走行。通常はヨーレート制御、ロスト時はライン制御へ連続的に切り替える。
-			boostSpeed = pathFollowerGetTargetSpeedMps();
-			setTargetSpeed(boostSpeed);
-			uint16_t pathBlend = pathFollowerGetPathBlendPermille();
-			int32_t steeringPwm = ((int32_t)yawRateCtrl.pwm * pathBlend)
-				+ ((int32_t)lineTraceOmegaFBCtrl.pwm * (1000 - pathBlend));
-			steeringPwm /= 1000;
-			motorCommandOutSynth(0, veloCtrl.pwm, steeringPwm);
-		}
-
-		// 全モードでゴールマーカー確認後は、速度目標0の角速度FBライン追従による停止へ移る。
-		if (SGmarker >= COUNT_GOAL)
-		{
-			goalTime = cntRun;
-			normalStopHolding = false;
-			normalStopHoldTick = 0U;
-			beginWheelBrake();
-			patternTrace = PATTERN_GOAL_STOP;
-		}
+		// 目標速度・モーター出力・ゴール判定は1ms処理が行い、SD書き込みの待ち時間に影響されないようにする。
 		break;
 
 	case PATTERN_GOAL_STOP:
@@ -1042,10 +1105,7 @@ void loopSystem(void)
 		{
 			ssd1306_UpdateScreen_DMA();        // 停止していた画面更新を再開
 		}
-		setTargetSpeed(0.0F); // ゴール直後から速度目標0で止める
-		// 速度0の検出後も機体が滑り・回転していることがあるため、保持が終わるまでライン追従を続ける。
-		motorCommandOut(veloCtrlL.pwm, veloCtrlR.pwm);
-
+		// 停止の出力は1ms処理が続ける。ここでは停止保持の終了だけを判定する。
 		if (stopMotorHoldComplete(&normalStopHolding, &normalStopHoldTick))
 		{
 			patternTrace = 102;
@@ -1232,11 +1292,11 @@ void emergencyStop(void)
 	// 機体停止処理
 	bool stopped = false;
 	uint32_t stoppedTick = 0U;
-	setTargetSpeed(0);
-	do
+	// ブレーキの出力は1ms処理が続ける。
+	while (!stopMotorHoldComplete(&stopped, &stoppedTick))
 	{
-		motorCommandOutSynth(0, veloCtrl.pwm, 0);
-	} while (!stopMotorHoldComplete(&stopped, &stoppedTick));
+	}
+	emergencyBraking = false;
 	motorCommandOut(0, 0);
 	
 	if (modeDSP && !ssd1306_IsDMARunning())
@@ -1614,7 +1674,7 @@ void setEncoderVal(void)
 }
 ///////////////////////////////////////////////////////////////////////////
 // モジュール名 writeTgtspeeds
-// 処理概要     共通定義の保存順で34項目の速度パラメータをSDへ記録する
+// 処理概要     共通定義の保存順で全項目の速度パラメータをSDへ記録する
 // 引数         なし
 // 戻り値       なし
 ///////////////////////////////////////////////////////////////////////////
@@ -1703,7 +1763,7 @@ void readTgtspeeds(void)
 		repair = true;
 	}
 
-	// 旧19項目のファイルでは、PATH系の曲率別速度へ共用していた保存値を引き継ぐ。
+	// 旧19項目のファイルではPATH系の曲率別速度へ、51項目のファイルではR100用の横加速度へ、共用していた保存値を引き継ぐ。
 #define SPEED_PARAM_INHERIT(member, source) \
 	if (!present[SPEED_PARAM_##member] && present[SPEED_PARAM_##source]) \
 	{ \

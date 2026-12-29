@@ -952,7 +952,7 @@ static void logBuildMetadata(void)
 
 	// 速度・加減速設定
 	// メタデータは4096B未満に収める必要があるため、全群は出力しない。
-	// この走行の計画で使った曲率別速度表と加減速度を、旧形式と同じキー名で出力する。
+	// この走行の計画で使った速度と加減速度を、旧形式と同じキー名で出力する。bst1500～bst100は横加速度から求めた各半径の速度。
 	// DISTANCE/SLIP/一次はDISTANCE群、PATH系は計画時に選んだPATH群またはPATH系最高速度群。
 	{
 		static const struct
@@ -972,6 +972,8 @@ static void logBuildMetadata(void)
 		{
 			setLogHeaderStrF(speedKeys[i].key, asignVelocity(table, speedKeys[i].radiusMm));
 		}
+		setLogHeaderStrF("latAccel", !pathLog ? tgtParam.distLatAccel : (maxSet ? tgtParam.maxLatAccel : tgtParam.pathLatAccel));
+		setLogHeaderStrF("latAccelR100", !pathLog ? tgtParam.distLatAccelR100 : (maxSet ? tgtParam.maxLatAccelR100 : tgtParam.pathLatAccelR100));
 		setLogHeaderStrF("tgtParam.acceleF", !pathLog ? tgtParam.distAcceleF : (maxSet ? tgtParam.maxAcceleF : tgtParam.acceleF));
 		setLogHeaderStrF("tgtParam.acceleD", !pathLog ? tgtParam.distAcceleD : (maxSet ? tgtParam.maxAcceleD : tgtParam.acceleD));
 	}
@@ -1065,8 +1067,6 @@ static void logBuildMetadata(void)
 	setLogHeaderStrFPrecision("slipLatOffsetX_m", IMU_OFFSET_X_M, 8U);
 	setLogHeaderStrFPrecision("slipLatOffsetY_m", IMU_OFFSET_Y_M, 8U);
 	setLogHeaderStrFPrecision("slipLatAlphaLpf", IMU_ALPHA_LPF_COEF, 6U);
-	setLogHeaderStrS("slipLatAlphaUnit", "rad/s2");
-	setLogHeaderStrS("slipLatTangentUnit", "m/s2");
 	setLogHeaderStrFPrecision("slipYawOn_dps", SLIP_V2_YAW_ON_DPS, 9U);
 	setLogHeaderStrFPrecision("slipYawOff_dps", SLIP_V2_YAW_OFF_DPS, 9U);
 	setLogHeaderStrFPrecision("slipYawWidth_m", SLIP_V2_YAW_WIDTH_M, 9U);

@@ -322,7 +322,12 @@ void Interrupt1ms(void)
 #if defined(ROBOTRACE_ISR_TIMING) && ROBOTRACE_ISR_TIMING
 	recordLineSensorTiming1ms((uint8_t)isrTimingMode, patternTrace, isrTimingRunning);
 #endif
-	if (pathModeActive && patternTrace >= 12 && patternTrace < 100)
+	if (runEmergencyBraking())
+	{
+		// 緊急停止は操舵を加えず、速度目標0の平均速度PIDで止める。
+		motorControlSpeed();
+	}
+	else if (pathModeActive && patternTrace >= 12 && patternTrace < 100)
 	{
 		pathFollowerUpdatePose1ms(Control_GetEncCurrentCorr_p(), imuVal.gyro.z);
 		// 最新の自己位置から経路と補正を更新し、同じ1ms周期の制御へ反映する。
@@ -357,6 +362,8 @@ void Interrupt1ms(void)
 	{
 		controlLineTraceOmegaWheels1ms(); // ライン追従＋左右独立速度制御
 	}
+	// 走行中・停止動作中は、上で更新した指令をこの割り込み内でモーターへ出力する。
+	runMotorOutput1ms();
 	// 帰還中は上で更新した速度PID・ラインPIDを使い、ここでモーターへ出力する。
 	courseReturnControl1ms();
 	if (patternTrace > 10 && patternTrace < 100)
@@ -437,6 +444,7 @@ void Interrupt1ms(void)
 				cntLog = 0;
 			}
 		}
+		runStateUpdate1ms();	// 緊急停止・ゴールなら次の周期から停止の出力へ切り替える
 	}
 	else
 	{

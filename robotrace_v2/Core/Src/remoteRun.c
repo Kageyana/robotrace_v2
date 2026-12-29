@@ -37,7 +37,7 @@ static uint32_t shownSeconds;      // 予告画面に表示済みの残り秒数
 _Static_assert(offsetof(RemoteRunMailbox, token) == 12U, "PC command offset");
 _Static_assert(offsetof(RemoteRunMailbox, ack) == 44U, "PC status offset");
 _Static_assert(offsetof(RemoteRunMailbox, speeds) == 88U, "PC speed offset");
-_Static_assert(offsetof(RemoteRunMailbox, gains) == 280U, "PC gain offset");
+_Static_assert(offsetof(RemoteRunMailbox, gains) == 304U, "PC gain offset");
 _Static_assert(sizeof(gainFields) / sizeof(gainFields[0]) == REMOTE_RUN_GAIN_COUNT, "PC gain count");
 _Static_assert(PATH_KLATERAL_MAX_X100 <= INT16_MAX && PATH_KHEADING_MAX_X100 <= INT16_MAX, "path gain range");
 
@@ -115,7 +115,7 @@ void remoteRunCancel(RemoteRunReason reason)
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 applySpeeds
-// 処理概要     PCの48項目を検査し、全項目が有効な場合だけこの走行の速度設定にする
+// 処理概要     PCの54項目を検査し、全項目が有効な場合だけこの走行の速度設定にする
 // 引数         speeds: 速度設定の写し
 // 戻り値       1: 適用、負値: 範囲外だった項目番号-1
 /////////////////////////////////////////////////////////////////////

@@ -20,7 +20,11 @@
 #define CONTROL_IRQ_PREEMPT_PRIORITY 3U // TIM6の運転時優先度。TIM3(1)/ADC DMA(2)の取得窓を優先し、起動時にCubeMX初期値0から切り替える。
 
 // 速度パラメータの既定値。有効なSD設定値を優先する。
-// 曲率別速度はDISTANCE系（bst*）・PATH群（pathBst*）・PATH系最高速度群（maxBst*）で同じ既定値を使う。
+// 直線速度と横加速度はDISTANCE系・PATH群・PATH系最高速度群で同じ既定値を使う。
+// PARAM_BOOST_1500～100は旧速度表の保存位置を保つための既定値で、速度計画には使わない。
+#define PARAM_LATERAL_ACCEL 10.0F // 旋回の目標速度を決める横加速度（R300以上用・R100用）の既定値[m/s^2]。値↑で旋回速度が上がる。
+#define LATERAL_ACCEL_MIN 1.0F // 横加速度の設定下限[m/s^2]。0では旋回で停止するため許可しない。
+#define LATERAL_ACCEL_MAX 30.0F // 横加速度の設定上限[m/s^2]。
 #define PARAM_SEARCH 1.0F // 一次走行の速度の既定値[m/s]。
 #define PARAM_STOP 0.8F // ゴール後の停止動作に使う速度の既定値[m/s]。
 #define PARAM_SHORTCUT 0.5F // 未使用（旧SHORTCUT速度上限）。targetSpeeds.txtの旧形式の保存位置を保つための既定値[m/s]。
@@ -109,6 +113,9 @@ extern int16_t countdown;
 //====================================//
 void initSystem(void);
 void loopSystem(void);
+bool runEmergencyBraking(void);
+void runMotorOutput1ms(void);
+void runStateUpdate1ms(void);
 bool setSetupIMUActive(bool active);
 void setADC2Standby(bool standby);
 void emergencyStop(void);

@@ -15,6 +15,7 @@
 // bst500の既定値はPARAM_BOOST_500を使用する。
 // 旧形式の19項目。保存順を変えない。bst*はDISTANCE/SLIPの曲率別速度、acceleF/acceleDはPATH群の加減速度。
 // shortCutとpathReplayは速度上限の廃止で未使用。旧形式ファイルの読込位置を保つため保存位置だけ残し、画面に表示しない。
+// bst1500～bst100（pathBst*・maxBst*も同じ）は、旋回速度を横加速度から求める方式への変更で未使用。直線のbstStraightだけを使う。
 #define SPEED_PARAM_LEGACY_FIELDS(X) \
     X(search, PARAM_SEARCH, "STRAIGHT", 0.1F, 0.0F, 10.0F, "m/s", 0) \
     X(stop, PARAM_STOP, "STOP", 0.1F, 0.0F, 10.0F, "m/s", 0) \
@@ -71,9 +72,24 @@
     X(maxAcceleD, MACHINEDECREACE, "MAX acceleD", 0.1F, 0.0F, 20.0F, "m/ss", 0) \
     X(pathSpeedSet, PARAM_PATH_SPEED_SET, "PATH SET", 1.0F, 0.0F, 1.0F, "", 0)
 
-#define SPEED_PARAM_FIELDS(X) SPEED_PARAM_LEGACY_FIELDS(X) SPEED_PARAM_GROUP_FIELDS(X)
+// 48項目の後ろへ追加した3項目。旋回の目標速度をsqrt(横加速度×曲率半径)で求めるときの、R300以上の横加速度。
+// 48項目以下のファイルでは旧速度表から換算せず、既定値で補う。
+#define SPEED_PARAM_LATERAL_FIELDS(X) \
+    X(distLatAccel, PARAM_LATERAL_ACCEL, "DST latAcc", 0.5F, LATERAL_ACCEL_MIN, LATERAL_ACCEL_MAX, "m/ss", 0) \
+    X(pathLatAccel, PARAM_LATERAL_ACCEL, "PTH latAcc", 0.5F, LATERAL_ACCEL_MIN, LATERAL_ACCEL_MAX, "m/ss", 0) \
+    X(maxLatAccel, PARAM_LATERAL_ACCEL, "MAX latAcc", 0.5F, LATERAL_ACCEL_MIN, LATERAL_ACCEL_MAX, "m/ss", 0)
 
-// 旧19項目のファイルを読むとき、追加項目を補う元の項目。X(追加項目, 元の項目)
+// 51項目の後ろへ追加した3項目。小さい半径（R100）の横加速度。R300以上は上の3項目を使い、その間は速度の2乗を直線で補間する。
+// 51項目のファイルでは同じ群の上の値を引き継ぐ（1つの横加速度だけで決めていたときと同じ速度になる）。
+#define SPEED_PARAM_LATERAL_R100_FIELDS(X) \
+    X(distLatAccelR100, PARAM_LATERAL_ACCEL, "DST lat R100", 0.5F, LATERAL_ACCEL_MIN, LATERAL_ACCEL_MAX, "m/ss", 0) \
+    X(pathLatAccelR100, PARAM_LATERAL_ACCEL, "PTH lat R100", 0.5F, LATERAL_ACCEL_MIN, LATERAL_ACCEL_MAX, "m/ss", 0) \
+    X(maxLatAccelR100, PARAM_LATERAL_ACCEL, "MAX lat R100", 0.5F, LATERAL_ACCEL_MIN, LATERAL_ACCEL_MAX, "m/ss", 0)
+
+#define SPEED_PARAM_FIELDS(X) SPEED_PARAM_LEGACY_FIELDS(X) SPEED_PARAM_GROUP_FIELDS(X) SPEED_PARAM_LATERAL_FIELDS(X) \
+    SPEED_PARAM_LATERAL_R100_FIELDS(X)
+
+// 項目数の少ない旧ファイルを読むとき、追加項目を補う元の項目。X(追加項目, 元の項目)
 // 旧形式ではPATH系とDISTANCEが同じ速度表、PATH系がacceleF/acceleDを使っていたため、その保存値を引き継ぐ。
 // distAccele*は旧形式で定数だったため、pathSpeedSetは新規のため、既定値で補う。
 #define SPEED_PARAM_INHERIT_FIELDS(X) \
@@ -85,32 +101,30 @@
     X(maxBst1000, bst1000) X(maxBst800, bst800) X(maxBst700, bst700) \
     X(maxBst600, bst600) X(maxBst500, bst500) X(maxBst400, bst400) \
     X(maxBst300, bst300) X(maxBst200, bst200) X(maxBst100, bst100) \
-    X(maxAcceleF, acceleF) X(maxAcceleD, acceleD)
+    X(maxAcceleF, acceleF) X(maxAcceleD, acceleD) \
+    X(distLatAccelR100, distLatAccel) X(pathLatAccelR100, pathLatAccel) X(maxLatAccelR100, maxLatAccel)
 
 // 機体ディスプレイの速度設定画面で切り替える群と表示順。X(メンバー)
 // 共通: 一次走行速度・ゴール後停止速度・減速先行距離・PATH系4方式で使う群
 #define SPEED_PARAM_UI_COMMON(X) X(search) X(stop) X(decelLeadMm) X(pathSpeedSet)
-// DISTANCE系: DISTANCE/SLIPの曲率別速度と加減速度
+// DISTANCE系: DISTANCE/SLIPの直線速度・横加速度・加減速度
 #define SPEED_PARAM_UI_DISTANCE(X) \
-    X(bstStraight) X(bst1500) X(bst1300) X(bst1000) X(bst800) X(bst700) \
-    X(bst600) X(bst500) X(bst400) X(bst300) X(bst200) X(bst100) X(distAcceleF) X(distAcceleD)
-// PATH群: pathSpeedSet=0のときPATH系4方式で使う曲率別速度と加減速度
+    X(bstStraight) X(distLatAccel) X(distLatAccelR100) X(distAcceleF) X(distAcceleD)
+// PATH群: pathSpeedSet=0のときPATH系4方式で使う直線速度・横加速度・加減速度
 #define SPEED_PARAM_UI_PATH(X) \
-    X(pathBstStraight) X(pathBst1500) X(pathBst1300) X(pathBst1000) X(pathBst800) X(pathBst700) \
-    X(pathBst600) X(pathBst500) X(pathBst400) X(pathBst300) X(pathBst200) X(pathBst100) X(acceleF) X(acceleD)
-// PATH系最高速度群: pathSpeedSet=1のときPATH系4方式で使う曲率別速度と加減速度
+    X(pathBstStraight) X(pathLatAccel) X(pathLatAccelR100) X(acceleF) X(acceleD)
+// PATH系最高速度群: pathSpeedSet=1のときPATH系4方式で使う直線速度・横加速度・加減速度
 #define SPEED_PARAM_UI_PATH_MAX(X) \
-    X(maxBstStraight) X(maxBst1500) X(maxBst1300) X(maxBst1000) X(maxBst800) X(maxBst700) \
-    X(maxBst600) X(maxBst500) X(maxBst400) X(maxBst300) X(maxBst200) X(maxBst100) X(maxAcceleF) X(maxAcceleD)
-// 画面に表示しない未使用項目
-#define SPEED_PARAM_UNUSED_COUNT 2
+    X(maxBstStraight) X(maxLatAccel) X(maxLatAccelR100) X(maxAcceleF) X(maxAcceleD)
+// 画面に表示しない未使用項目（shortCut・pathReplayと、3群のR1500～R100の速度）
+#define SPEED_PARAM_UNUSED_COUNT 35
 
-// asignVelocity()で使う曲率別速度表
+// asignVelocity()で使う速度群
 typedef enum
 {
-    SPEED_TABLE_DISTANCE = 0, // DISTANCE/SLIP（bst*）
-    SPEED_TABLE_PATH,         // PATH群（pathBst*）
-    SPEED_TABLE_PATH_MAX      // PATH系最高速度群（maxBst*）
+    SPEED_TABLE_DISTANCE = 0, // DISTANCE/SLIP（bstStraight・distLatAccel・distLatAccelR100）
+    SPEED_TABLE_PATH,         // PATH群（pathBstStraight・pathLatAccel・pathLatAccelR100）
+    SPEED_TABLE_PATH_MAX      // PATH系最高速度群（maxBstStraight・maxLatAccel・maxLatAccelR100）
 } SpeedTableId;
 
 typedef struct
@@ -135,9 +149,11 @@ typedef enum
 
 #define SPEED_PARAM_LEGACY_COUNT 19 // 旧形式targetSpeeds.txtの項目数
 
-_Static_assert(TARGET_SPEED_PARAM_COUNT == 48, "targetSpeeds.txt must retain its 48-field format");
+_Static_assert(TARGET_SPEED_PARAM_COUNT == 54, "targetSpeeds.txt must retain its 54-field format");
+_Static_assert(SPEED_PARAM_distLatAccel == 48, "lateral acceleration fields must follow the previous 48 fields");
+_Static_assert(SPEED_PARAM_distLatAccelR100 == 51, "R100 lateral acceleration fields must follow the previous 51 fields");
 _Static_assert(SPEED_PARAM_pathBstStraight == SPEED_PARAM_LEGACY_COUNT, "new fields must follow the legacy 19 fields");
-_Static_assert(sizeof(speedParam) == 48U * sizeof(float), "speed parameter layout changed");
+_Static_assert(sizeof(speedParam) == 54U * sizeof(float), "speed parameter layout changed");
 
 //====================================//
 // グローバル変数の宣言、定義
