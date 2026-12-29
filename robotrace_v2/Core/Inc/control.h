@@ -113,6 +113,9 @@ extern int16_t countdown;
 //====================================//
 void initSystem(void);
 void loopSystem(void);
+bool runEmergencyBraking(void);
+void runMotorOutput1ms(void);
+void runStateUpdate1ms(void);
 bool setSetupIMUActive(bool active);
 void setADC2Standby(bool standby);
 void emergencyStop(void);

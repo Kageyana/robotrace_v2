@@ -85,6 +85,7 @@ CLIでのSWD書込み・ST-Linkデバッグは許可済み。ただし機体とS
 ### 周期と共有メモリ
 
 - TIM6→`Interrupt1ms()`がエンコーダ・IMU・電圧・制御・PID・停止判定を処理する。PATH系は自己位置積分→経路更新→PIDの順。ISR内にSD実書込み、表示更新、delay、重い文字列整形を追加しない。
+- 走行中・ゴール停止・緊急停止の目標速度とモーター出力は、同じISR内の`runMotorOutput1ms()`と`runStateUpdate1ms()`が更新する。SD書込みはまれに40～70ms止まるため、走行中の出力や停止判定を`loopSystem()`へ戻さない（[事例](doc/失敗事例/2026-12-29-sd-write-froze-motor-output.md)）。
 - TIM7は0.5ms→10分周で5msごとにログ要求。実書込みは`loopSystem()`側の`logWriteTask()`。
 - TIM3とADC/DMAがセンサーLED位相・取得を担当する。TIM6の運転時優先度は起動時に3へ変更し、TIM3=1・ADC DMA=2を優先する。制御入口で10素子と更新件数を固定し、途中の完成値は末尾で一括公開する。取得・制御・ログの責務を混ぜない。
 - `runMemory.h`はDISTANCE計画＋SLIP作業領域とPATH領域を静的unionで共有（60KiB以下）。停止中・ログ非記録中・FatFsロック下で旧計画を無効化して切り替える。ログ用メタデータは共有領域外。
