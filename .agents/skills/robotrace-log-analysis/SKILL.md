@@ -35,7 +35,7 @@ description: ロボトレース走行ログの健全性確認、XY・速度・�
 | `acceleVal_*` | g、重力を含む校正後値。m/s²は`GRAVITY_MPS2`を掛ける |
 | `imuTemp_C`、`motorCurrentL/R` | °C（-999無効）、A。最新取得値であり行ごとの新規取得を意味しない |
 | `x/y` | mm、生左右平均距離＋保存角度による派生計算版2。融合後自己位置ではない |
-| `xCorrected/yCorrected` | mm、PC変換時にログだけから補正した座標（`xyCorrection`=laps/goal/slip）。周回が重なるのは地図へ合わせた結果でもあり、物理的な追従成功の根拠にしない。以前のCSVにはない |
+| `xCorrected/yCorrected` | mm、PC変換時にログだけから補正した座標（`xyCorrection`=laps/goal/slip）。周回が重なるのは地図へ合わせた結果でもあり、物理的な追従成功の根拠にしない。補正は2026-12-30の試作で取りやめ、今の変換器には含まれないため、通常のCSVにはない |
 | `ROC`、`filteredROC_mm` | 瞬時推定半径と計画一次半径[mm]。後者の0は未定義 |
 | `courseMarker` | 右1・左2・クロス3。右検出件数とSG加算数は異なる |
 | `lineTraceCtrl` | `lineTraceOmegaFBCtrl.pwm`。開始前の同名PIDと区別する |
