@@ -108,7 +108,7 @@ LOG_COLUMN_INLINE void logColumnNibble(LogColumnRange *coder, uint8_t *models, u
 #if defined(__GNUC__)
 __attribute__((optimize("O3")))
 #endif
-static uint32_t logColumnEncode(LogTransferColumn *model, const uint8_t *input,
+static __attribute__((unused)) uint32_t logColumnEncode(LogTransferColumn *model, const uint8_t *input,
                                 size_t length, uint8_t output[8192])
 {
     if (!length || length > 8192U || !model->stride || model->stride > 2048U) return 0;

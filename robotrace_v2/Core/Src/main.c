@@ -22,6 +22,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "logTransfer.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -102,6 +103,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+  logTransferInit(); // PCが接続中でも照合できるよう最初に設定する
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/

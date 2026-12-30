@@ -71,7 +71,6 @@ typedef struct
 #define sourceRouteXY (runMemory.path.sourceXY)
 #define driveRouteArcMm (runMemory.path.arcMm)
 #define routeFlags (runMemory.path.flags)
-#define routeMarkers (runMemory.path.markers)
 #define whiteRoute (runMemory.path.white)
 // 速度生成前のdrive側を短縮候補の累積反転数へ一時利用する。構造体・RAM量は変えない。
 #define corridorTurnChanges(index) (driveRoute[(index)].speed_cms)
@@ -251,7 +250,6 @@ static uint16_t pathGoalArcMm = 0U;
 static bool pathGoalValid = false;
 static bool currentLineValid = false;
 static PathFusionFilter whiteFusionFilter;
-static uint16_t routeMarkerCount = 0U;
 static float routeLoopPeriodMm = 0.0f;
 static PathObservationTrust observationTrust;
 static float observationStepDistanceMm = 0.0f;
@@ -1437,7 +1435,6 @@ static int16_t routeBuildFromLogImpl(int logNumber, uint8_t shortcutLevel, uint8
         memset(routeFlags, 0, sizeof(routeFlags));
         routeCount = 1U;
         memset(whiteRoute, 0, sizeof(whiteRoute));
-        routeMarkerCount = 0U;
         routeLoopPeriodMm = 0.0f;
         float previousX = 0.0f, previousY = 0.0f, totalLength = 0.0f;
         float fusedX = 0.0f, fusedY = 0.0f, accumulated = 0.0f;
@@ -1486,13 +1483,6 @@ static int16_t routeBuildFromLogImpl(int logNumber, uint8_t shortcutLevel, uint8
             if (row.courseMarker > 0 && row.courseMarker <= 3 &&
                 row.courseMarker != previousSourceMarker)
             {
-                if (routeMarkerCount >= PATH_MARKER_CAPACITY || totalLength > UINT16_MAX)
-                    { resultCode = -7; goto failed; }
-                routeMarkers[routeMarkerCount++] = (PathMarkerAnchor){
-                    .routeIndex = (uint16_t)(routeCount - 1U),
-                    .arcMm = (uint16_t)lroundf(totalLength),
-                    .x_mm = pathFloatToInt16(x), .y_mm = pathFloatToInt16(y),
-                    .type = (uint8_t)row.courseMarker, .reserved = 0U};
                 if (row.courseMarker == CROSSLINE && isfinite(row.imuAngleZ))
                 {
                     float turn = fabsf(row.imuAngleZ - previousCrossHeading);
@@ -1545,15 +1535,6 @@ static int16_t routeBuildFromLogImpl(int logNumber, uint8_t shortcutLevel, uint8
                     { resultCode = -16; goto failed; }
                 if (!pathFusionNormalizeLoop(lineRoute, driveRoute, driveRouteArcMm, routeCount, period))
                     { resultCode = -16; goto failed; }
-                for (uint16_t marker = 0U; marker < routeMarkerCount; marker++)
-                {
-                    float markerX, markerY;
-                    if (!pathFusionLoopPoint(driveRoute, driveRouteArcMm, routeCount, period,
-                        routeMarkers[marker].arcMm, &markerX, &markerY))
-                        { resultCode = -16; goto failed; }
-                    routeMarkers[marker].x_mm = pathFloatToInt16(markerX);
-                    routeMarkers[marker].y_mm = pathFloatToInt16(markerY);
-                }
                 routeLoopPeriodMm = period;
             }
         }
@@ -1749,7 +1730,6 @@ void pathFollowerInvalidateRoute(void)
     routeCache.sourceRadiiValid = false;
 	routeCount = 0U;
 	routeSourceLog = 0;
-	routeMarkerCount = 0U;
 	routeLoopPeriodMm = 0.0f;
 	pathGoalValid = false;
 	followerState = PATH_STATE_INACTIVE;

@@ -7,18 +7,22 @@
 #include "logTransfer.h"
 #include "logTransferColumn.h"
 #include "remoteRun.h"
+#include "runMemory.h"
 #include "ff.h"
 #include <stddef.h>
 
 //====================================//
 // グローバル変数の宣言、定義
 //====================================//
-volatile LogTransferMailbox logTransferMailbox = {
-    .magic = {0x474f4c52U, 0x58544453U, 0x4c49414dU, 0x31584f42U},
-    .version = 5U, .mailboxBytes = sizeof(LogTransferMailbox), .capacity = LOG_TRANSFER_BLOCK_BYTES
-};
+// 機体での実体はrunMemory.cのsharedRunRam。dataとlogTransferColumnModelは走行計画と同じ番地に重なる。
+// 初期値は持てないため、先頭76BのヘッダはlogTransferInitで設定する。
+#ifdef __arm__
+extern LogTransferColumn logTransferColumnModel;
+#else
+volatile LogTransferMailbox logTransferMailbox;
+static LogTransferColumn logTransferColumnModel;
+#endif
 static uint32_t frameCounter;
-static LogTransferColumn columnModel;
 static void (*statusCallback)(LogTransferState);
 static bool transferSuppressed; // trueの間はSD保存後の転送を行わない
 _Static_assert(offsetof(LogTransferMailbox, hostSession) == 28U, "PC control offset");
@@ -28,6 +32,24 @@ _Static_assert(sizeof(LogTransferMailbox) == 76U + LOG_TRANSFER_BLOCK_BYTES, "PC
 //====================================//
 // プロトタイプ宣言
 //====================================//
+
+/////////////////////////////////////////////////////////////////////
+// モジュール名 logTransferInit
+// 処理概要     PCが照合する識別子と領域の大きさを設定する。起動直後に1回だけ呼ぶ
+// 引数         なし
+// 戻り値       なし
+/////////////////////////////////////////////////////////////////////
+void logTransferInit(void)
+{
+    logTransferMailbox.version = 5U;
+    logTransferMailbox.mailboxBytes = sizeof(LogTransferMailbox);
+    logTransferMailbox.capacity = LOG_TRANSFER_BLOCK_BYTES;
+    logTransferMailbox.magic[1] = 0x58544453U;
+    logTransferMailbox.magic[2] = 0x4c49414dU;
+    logTransferMailbox.magic[3] = 0x31584f42U;
+    __DMB();
+    logTransferMailbox.magic[0] = 0x474f4c52U;
+}
 
 /////////////////////////////////////////////////////////////////////
 // モジュール名 logTransferSetStatusCallback
@@ -143,7 +165,8 @@ void logTransferSendSaved(uint16_t number)
     logTransferMailbox.fileBytes = (uint32_t)f_size(&file);
     size_t workspaceBytes = 0U;
     uint8_t *workspace = sd_log_transfer_workspace(&workspaceBytes);
-    if (!logColumnReset(&columnModel, workspace, workspaceBytes, header.recordBytes)) {
+    // これ以降は走行計画と重なる領域を書き換える。次走の計画はSDのログから作り直す。
+    if (!runMemoryReleaseForTransfer() || !logColumnReset(&logTransferColumnModel, workspace, workspaceBytes, header.recordBytes)) {
         error = LOG_TRANSFER_BUSY; goto finish;
     }
     error = transferWaitAck(session, transferPublish(LOG_TRANSFER_START, 0U, 0U), LOG_TRANSFER_ACK_TIMEOUT_MS);
@@ -159,7 +182,7 @@ void logTransferSendSaved(uint16_t number)
     crc = logBinaryCrcUpdate(crc, raw, length);
     logTransferMailbox.frame = 0U;
     __DMB();
-    uint32_t coding = logColumnEncode(&columnModel, raw, length, raw);
+    uint32_t coding = logColumnEncode(&logTransferColumnModel, raw, length, raw);
     if (!coding) { error = LOG_TRANSFER_BUSY; goto finish; }
     if ((coding >> 28) == 1U &&
         (f_lseek(&file, 0U) != FR_OK || f_read(&file, raw, (UINT)length, &received) != FR_OK || received != length)) {
@@ -181,7 +204,7 @@ void logTransferSendSaved(uint16_t number)
             readFailed = f_read(&file, raw, (UINT)nextLength, &received) != FR_OK || received != nextLength;
             if (!readFailed) {
                 crc = logBinaryCrcUpdate(crc, raw, nextLength);
-                nextCoding = logColumnEncode(&columnModel, raw, nextLength, raw);
+                nextCoding = logColumnEncode(&logTransferColumnModel, raw, nextLength, raw);
                 /* RAW fallback may have overwritten a consumed input prefix.
                  * Restore from the unchanged SD original; models advanced once. */
                 if ((nextCoding >> 28) == 1U) {
