@@ -43,6 +43,7 @@ extern volatile LogTransferMailbox logTransferMailbox;
 //====================================//
 // プロトタイプ宣言
 //====================================//
+void logTransferInit(void);
 void logTransferSetStatusCallback(void (*callback)(LogTransferState));
 void logTransferSetSuppressed(bool suppressed);
 void logTransferSendSaved(uint16_t number);

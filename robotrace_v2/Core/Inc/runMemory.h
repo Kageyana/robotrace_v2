@@ -7,10 +7,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define OPT_BUFF_SIZE 1000
-#define PATH_ROUTE_MAX_POINTS 2000U // 20mm間隔で39.7mまでの一次経路とゴール延長を60KiB内に保持する。
-#define PATH_MARKER_CAPACITY 192U // 一次経路から登録するマーカーの上限[件]。
-#define RUN_MEMORY_MAX_BYTES (60U * 1024U) // DISTANCE/PATHで共用する静的RAMの上限[byte]。
+#define OPT_BUFF_SIZE 1300 // DISTANCE計画の区間とマーカーの上限[件]。50mm間隔で65mまで。
+#define PATH_ROUTE_MAX_POINTS 3100U // 20mm間隔で61.7mまでの一次経路とゴール延長を78KiB内に保持する。
+#define RUN_MEMORY_MAX_BYTES (78U * 1024U) // DISTANCE/PATH/停止後のログ転送で共用する静的RAMの上限[byte]。
 
 typedef struct
 {
@@ -50,16 +49,6 @@ _Static_assert(sizeof(PathSourcePoint) == sizeof(RoutePoint),
 
 typedef struct
 {
-    uint16_t routeIndex;
-    uint16_t arcMm;
-    int16_t x_mm;
-    int16_t y_mm;
-    uint8_t type;
-    uint8_t reserved;
-} PathMarkerAnchor;
-
-typedef struct
-{
     int16_t x_mm;
     int16_t y_mm;
     uint16_t valid;
@@ -78,6 +67,7 @@ typedef struct
 } SlipAnalysisMemory;
 
 // DISTANCE計画とSLIP解析は同時使用する。PATH経路とは停止中に切り替える。
+// 停止後のログ転送バッファもrunMemory.cの共用体で同じ番地に重なる。
 typedef union
 {
 	struct
@@ -97,13 +87,12 @@ typedef union
 		};
 		uint16_t arcMm[PATH_ROUTE_MAX_POINTS];
 		uint8_t flags[PATH_ROUTE_MAX_POINTS];
-		PathMarkerAnchor markers[PATH_MARKER_CAPACITY];
 		PathWhitePoint white[PATH_ROUTE_MAX_POINTS];
 	} path;
 } RunMemory;
 
 _Static_assert(sizeof(RunMemory) <= RUN_MEMORY_MAX_BYTES,
-    "RunMemory must fit in the 60 KiB shared RAM budget");
+    "RunMemory must fit in the 78 KiB shared RAM budget");
 
 typedef enum
 {
@@ -123,5 +112,6 @@ extern RunMemoryOwner runMemoryOwner;
 // プロトタイプ宣言
 //====================================//
 bool runMemoryPrepare(RunMemoryOwner owner);
+bool runMemoryReleaseForTransfer(void);
 
 #endif

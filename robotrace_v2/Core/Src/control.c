@@ -802,6 +802,12 @@ void loopSystem(void)
 	switch (patternTrace)
 	{
 	case 0:
+		// ログ転送で計画を破棄した後は、空の計画で発進しないよう一次走行へ戻す。
+		if ((optimalTrace == BOOST_DISTANCE && numPPADarry <= 0) ||
+			(isPathRunMode(optimalTrace) && pathRouteCount() < 2U))
+		{
+			optimalTrace = BOOST_NONE;
+		}
 		if ((setupFlags.start || autoStart) && blockRunStartIfNeeded())
 		{
 			break;

@@ -88,7 +88,8 @@ CLIでのSWD書込み・ST-Linkデバッグは許可済み。ただし機体とS
 - 走行中・ゴール停止・緊急停止の目標速度とモーター出力は、同じISR内の`runMotorOutput1ms()`と`runStateUpdate1ms()`が更新する。SD書込みはまれに40～70ms止まるため、走行中の出力や停止判定を`loopSystem()`へ戻さない（[事例](doc/失敗事例/2026-12-29-sd-write-froze-motor-output.md)）。
 - TIM7は0.5ms→10分周で5msごとにログ要求。実書込みは`loopSystem()`側の`logWriteTask()`。
 - TIM3とADC/DMAがセンサーLED位相・取得を担当する。TIM6の運転時優先度は起動時に3へ変更し、TIM3=1・ADC DMA=2を優先する。制御入口で10素子と更新件数を固定し、途中の完成値は末尾で一括公開する。取得・制御・ログの責務を混ぜない。
-- `runMemory.h`はDISTANCE計画＋SLIP作業領域とPATH領域を静的unionで共有（60KiB以下）。停止中・ログ非記録中・FatFsロック下で旧計画を無効化して切り替える。ログ用メタデータは共有領域外。
+- `runMemory.h`はDISTANCE計画＋SLIP作業領域とPATH領域を静的unionで共有（78KiB以下、PATHは61.7m・DISTANCEは65mまで）。停止中・ログ非記録中・FatFsロック下で旧計画を無効化して切り替える。ログ用メタデータは共有領域外。
+- 停止後のログ転送バッファ（`logTransferMailbox`のデータ部と`logTransferColumnModel`）は、`runMemory.c`の共用体`sharedRunRam`で`runMemory`と同じ番地に重ねる。転送は`runMemoryReleaseForTransfer()`で計画を無効化してから書き込み、次走の計画はSDのログから作り直す。PCが常時読み書きする先頭76Bのヘッダは重ねない。`PATH_ROUTE_MAX_POINTS`など`RunMemory.path`の配置を変えたら、`STLink-bluetooth/robotrace-auto.py`と`robotrace_sim/simulator/firmware.py`の読取位置も確認する。
 - リンカは`STM32F446XX_FLASH.ld`、スタック予約8KiB（`_Min_Stack_Size=0x2000`）を`_sbrk()`の上限にも使う。RAM/スタック変更は両構成の配置と実機最大使用量を別々に確認する。
 - ログI/Oの12KiBは走行中の2KiB×6本、停止中の先読み・XY補完（先頭6KiB）で共有する。停止後の計画XYだけをRAM上の実計画から同じbinへ補完し、CRCの全件検証を維持する。詳細は[共有RAM](doc/shared-run-ram.md)・[ログ処理性能](doc/log-processing-performance.md)。
 

@@ -28,7 +28,7 @@ bool logHasIncompleteTemp(void);
 //====================================//
 // 調整パラメータ
 //====================================//
-#define LOG_TEMP_PREALLOC_BYTES (2UL * 1024UL * 1024UL) // 走行前に一時ログへ連続領域を事前確保する容量[byte]。
+#define LOG_TEMP_PREALLOC_BYTES (3UL * 1024UL * 1024UL) // 走行前に一時ログへ連続領域を事前確保する容量[byte]。60mのPATH系は約2.2MB。
 #define LOG_DISTANCE_MM 5U // ログ取得の目標距離間隔[mm]。
 
 // 保存先・ファイル名。
