@@ -180,6 +180,7 @@ CSV列数は派生列を含み、Bはbin保存レコード長。列位置は方�
 - 終了時は番号付きbinを確定し、機体でCSV化しない。起動時はヘッダ・スキーマ・実長・未確定tmpを確認する。次走計画の解析元を開く時は、現在の`PULSE_METER`とログの`encoderPulsePerMeter`が一致することと、全CRCを確認する。未取込原本を機体で自動削除しない。
 - PC取込は`C:\tools\AutoCopyCsvFromSd`、CSV保存先は`F:\Dropbox\Document\robotrace\Log\v2`とする。CSV変換では各ログに記録された`encoderPulsePerMeter`を使う。temp原本保持・全CRC・コピー照合後のSD削除については[PC取込](doc/pc-binary-log-import.md)を参照する。
 - 上記CSVフォルダ（`Log\v2`）の共有リンク（閲覧用）: <https://www.dropbox.com/scl/fo/jmux8hetaivtp89k4mdo0/AFoAipC3dMVJmL4hORZ2T40?rlkey=0zridmlec1biswq0pncbj477d&st=ajowjjfk&dl=0>
+- `Log\v2`とその配下は、`robotrace_v2`のリモートリポジトリにある共有リンクから閲覧できる。氏名、連絡先、ユーザー名を含むパスなどの個人情報は保存しない。保存前にフォルダ名、ファイル名、CSVのメタデータ、ログ一覧、移動記録、バックアップの中身を確認する。
 - `fwVersion/gitCommit/buildDate/buildTime/branch`、要求方式・参照番号・校正・設定を確認する。保存ビルド情報だけで実機への配置一致や走行日を断定しない。
 
 制御変更は両構成ビルドと割り込み競合、ログ形式変更は最初の実ログ、`.ioc`変更は再生成・ビルド・GPIO競合を確認する。ローカル検証入口は`validation/`の実在一覧から選ぶ。履歴文書にあるだけの不在スクリプトを実行済み扱いしない。
